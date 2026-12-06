@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "ProtocolLens — Offline HAR Sanitizer & Wire Decoder",
+  "name": "ProtocolLens — Local HAR & Wire Side Panel",
   "short_name": "ProtocolLens",
   "version": "0.5.0",
   "description": "Zero-upload HAR secret sanitizer, Playwright/pytest/cURL/TS/mock exporter, offline JWT & Protobuf decoder, and OpenAPI inspector.",
