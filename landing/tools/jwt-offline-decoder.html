@@ -1,0 +1,1985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offline JWT Decoder &amp; Security Auditor — ProtocolLens Offline Tool</title>
+  <meta name="description" content="Decode JWT headers and claims locally with exp/iat/nbf ISO timestamp conversion and instant alg:none / empty-signature security warnings." />
+  <link rel="canonical" href="https://3444170875qqcom-blip.github.io/protocol-lens/tools/jwt-offline-decoder.html" />
+  <style>
+    :root {
+      --paper: #f7f4ee;
+      --paper-2: #efeae0;
+      --ink: #16191c;
+      --ink-dim: #525962;
+      --line: #d7d0c3;
+      --dark: #111315;
+      --dark-2: #191d21;
+      --gold: #8c5e1a;
+      --gold-bright: #d49a3a;
+      --green: #4fb37c;
+      --serif: Georgia, "Times New Roman", serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+    .wrap { max-width: 1020px; margin: 0 auto; padding: 0 22px; }
+    header { border-bottom: 1px solid var(--line); padding: 16px 0; }
+    .nav { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .logo { font-family: var(--mono); font-weight: 700; font-size: 14.5px; color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+    .logo-sq { width: 12px; height: 12px; border: 2px solid var(--gold); background: linear-gradient(135deg, var(--gold) 0 42%, transparent 42%); }
+    .nav a { color: var(--ink-dim); text-decoration: none; font-size: 13.5px; }
+    .nav a:hover { color: var(--ink); }
+    .hero { padding: 34px 0 24px; }
+    .kicker { font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--gold); margin-bottom: 8px; }
+    h1 { font-family: var(--serif); font-size: clamp(26px, 4vw, 38px); font-weight: 400; margin: 0 0 10px; line-height: 1.18; }
+    .lead { color: var(--ink-dim); max-width: 740px; margin: 0; }
+    .workbench { background: var(--dark); color: #e6eaee; border: 1px solid #262b31; border-radius: 4px; overflow: hidden; margin-bottom: 34px; }
+    .wb-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; background: var(--dark-2); border-bottom: 1px solid #262b31; }
+    .wb-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn { background: #22282e; color: #e6eaee; border: 1px solid #343c45; font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 2px; cursor: pointer; }
+    .btn:hover { border-color: var(--gold-bright); }
+    .btn-gold { background: var(--gold-bright); color: #111315; border-color: var(--gold-bright); }
+    .wb-meta { font-family: var(--mono); font-size: 12px; color: var(--green); }
+    .wb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; }
+    @media (max-width: 780px) { .wb-grid { grid-template-columns: 1fr; } }
+    .pane-head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: #9aa4af; margin-bottom: 6px; }
+    textarea, pre.out {
+      width: 100%;
+      min-height: 320px;
+      max-height: 460px;
+      margin: 0;
+      padding: 12px;
+      background: #0b0d0f;
+      border: 1px solid #2a3138;
+      color: #dce3ea;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      border-radius: 2px;
+      overflow: auto;
+      resize: vertical;
+    }
+    .faq { border-top: 1px solid var(--line); padding: 28px 0 42px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+    .faq-item h3 { font-size: 15.5px; margin: 0 0 6px; }
+    .faq-item p { margin: 0; color: var(--ink-dim); font-size: 14px; }
+    footer { border-top: 1px solid var(--line); padding: 20px 0 36px; font-size: 13px; color: var(--ink-dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    footer a { color: var(--gold); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="logo" href="../index.html"><span class="logo-sq"></span>ProtocolLens</a>
+      <div style="display:flex;gap:16px;">
+        <a href="../index.html#tools">All 12 Tools</a>
+        <a href="../privacy.html">Zero-Upload Privacy</a>
+        <a href="https://github.com/3444170875qqcom-blip/protocol-lens" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">Auth Audit · 100% Client-Side · Zero Server Upload</div>
+      <h1>Offline JWT Decoder &amp; Security Auditor</h1>
+      <p class="lead">Decode JWT headers and claims locally with exp/iat/nbf ISO timestamp conversion and instant alg:none / empty-signature security warnings.</p>
+    </section>
+
+    <section class="workbench">
+      <div class="wb-bar">
+        <div class="wb-actions">
+          <button id="btnRun" class="btn btn-gold" type="button">Run Locally</button>
+          <label class="btn" for="filePick">Upload Local File</label>
+          <input id="filePick" type="file" style="display:none" />
+          
+          <button id="btnCopy" class="btn" type="button">Copy Output</button>
+          <button id="btnDl" class="btn" type="button">Download</button>
+        </div>
+        <div id="wbMeta" class="wb-meta">Ready · 0 bytes sent to network</div>
+      </div>
+      <div class="wb-grid">
+        <div>
+          <div class="pane-head"><span>Input</span><span id="inStats">Sample loaded</span></div>
+          <textarea id="inBox" spellcheck="false"></textarea>
+        </div>
+        <div>
+          <div class="pane-head"><span>Output (jwt_decoded.json)</span><span id="outStats">—</span></div>
+          <pre id="outBox" class="out"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="faq">
+      <div class="faq-item"><h3>Why decode JWTs offline?</h3><p>Production JWTs often contain user IDs, scopes, emails, or tenant IDs that should never be sent to third-party web servers.</p></div>
+<div class="faq-item"><h3>What security issues are flagged?</h3><p>ProtocolLens flags alg=none, empty signatures, weak algorithms, expired tokens, not-yet-valid tokens, and missing exp claims.</p></div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div>ProtocolLens v0.5.0 · 100% Offline Engineering Tool</div>
+    <div><a href="../index.html">&larr; Back to ProtocolLens Home</a> · <a href="../privacy.html">Privacy Policy</a></div>
+  </footer>
+
+  <script>
+// --- ProtocolLens v0.5.0 Inlined Zero-Dep Offline Engine ---
+
+/**
+ * ProtocolLens v0.5.0 — Zero-dependency HAR 1.2 Parser & Deterministic Secret/PII Redactor
+ * 100% local pure ESM (works in Chrome/Edge/Firefox MV3, Web, Node.js CLI & MCP).
+ */
+
+const SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'x-auth-token',
+  'x-csrf-token',
+  'x-xsrf-token',
+  'x-session-token',
+  'x-access-token',
+  'api-key',
+  'apikey',
+]);
+
+const SENSITIVE_FIELD_NAMES = new Set([
+  'password',
+  'passwd',
+  'passphrase',
+  'secret',
+  'token',
+  'api_key',
+  'apikey',
+  'apiKey',
+  'access_token',
+  'accessToken',
+  'refresh_token',
+  'refreshToken',
+  'id_token',
+  'idToken',
+  'client_secret',
+  'clientSecret',
+  'session_id',
+  'sessionId',
+  'session_token',
+  'private_key',
+  'privateKey',
+  'webhook_secret',
+  'csrf_token',
+  'auth_token',
+  'code_verifier',
+]);
+
+const PLACEHOLDER_RE = /^<REDACTED_[A-Z0-9_]+>$/;
+
+const INLINE_PATTERNS = [
+  { type: 'JWT', re: /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g },
+  { type: 'AWS_KEY', re: /\bAKIA[0-9A-Z]{16}\b/g },
+  { type: 'GITHUB_TOKEN', re: /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
+  { type: 'STRIPE_KEY', re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_]{8,}\b/g },
+  { type: 'BEARER', re: /\bBearer\s+([A-Za-z0-9._~+/=-]{8,})/gi, group: 1 },
+];
+
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function maskPreview(raw) {
+  const str = String(raw || '');
+  if (str.length <= 8) return `${str.slice(0, 2)}***`;
+  if (str.length <= 18) return `${str.slice(0, 4)}…${str.slice(-3)}`;
+  return `${str.slice(0, 8)}…${str.slice(-4)}`;
+}
+
+function isAlreadyPlaceholder(val) {
+  return typeof val === 'string' && PLACEHOLDER_RE.test(val.trim());
+}
+
+function safeParseUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return {
+      origin: u.origin,
+      host: u.host,
+      pathname: u.pathname,
+      search: u.search,
+      queryParams: Array.from(u.searchParams.entries()).map(([name, value]) => ({ name, value })),
+    };
+  } catch {
+    return {
+      origin: '',
+      host: '',
+      pathname: rawUrl || '/',
+      search: '',
+      queryParams: [],
+    };
+  }
+}
+
+function headerListToMap(list = []) {
+  const out = {};
+  for (const h of list) {
+    if (!h || typeof h.name !== 'string') continue;
+    const key = h.name.toLowerCase();
+    if (out[key] === undefined) {
+      out[key] = h.value ?? '';
+    } else if (Array.isArray(out[key])) {
+      out[key].push(h.value ?? '');
+    } else {
+      out[key] = [out[key], h.value ?? ''];
+    }
+  }
+  return out;
+}
+
+function detectGraphQL(urlPath, requestBody) {
+  if (!requestBody) return null;
+  let parsed = null;
+  if (typeof requestBody === 'string') {
+    const trimmed = requestBody.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return null;
+      }
+    }
+  } else if (typeof requestBody === 'object') {
+    parsed = requestBody;
+  }
+  if (!parsed) return null;
+  const candidate = Array.isArray(parsed) ? parsed[0] : parsed;
+  if (!candidate || typeof candidate !== 'object' || typeof candidate.query !== 'string') {
+    return null;
+  }
+  const q = candidate.query.trim();
+  const opMatch = q.match(/^(query|mutation|subscription)\s+([A-Za-z0-9_]+)?/i);
+  const opType = opMatch ? opMatch[1].toLowerCase() : 'query';
+  const operationName = candidate.operationName || (opMatch && opMatch[2]) || 'AnonymousOperation';
+  return {
+    operationType: opType,
+    operationName,
+    query: candidate.query,
+    variables: candidate.variables ?? {},
+    batched: Array.isArray(parsed),
+    endpoint: urlPath,
+  };
+}
+
+/**
+ * Parse a HAR 1.2 JSON string or object into a normalized inspection model.
+ */
+function parseHar(input) {
+  const raw = typeof input === 'string' ? JSON.parse(input) : input;
+  if (!raw || typeof raw !== 'object' || !raw.log || !Array.isArray(raw.log.entries)) {
+    throw new Error('Invalid HAR 1.2 payload: missing log.entries array');
+  }
+
+  const log = raw.log;
+  const methods = {};
+  const statusBuckets = {};
+  const hosts = new Set();
+  const graphqlOps = [];
+  let totalTimeMs = 0;
+
+  const entries = log.entries.map((entry, index) => {
+    const req = entry.request || {};
+    const res = entry.response || {};
+    const urlInfo = safeParseUrl(req.url || '');
+    const method = (req.method || 'GET').toUpperCase();
+    const status = Number(res.status || 0);
+    const time = Number(entry.time || 0);
+
+    methods[method] = (methods[method] || 0) + 1;
+    const bucket = status ? `${Math.floor(status / 100)}xx` : '0xx';
+    statusBuckets[bucket] = (statusBuckets[bucket] || 0) + 1;
+    if (urlInfo.host) hosts.add(urlInfo.host);
+    totalTimeMs += Number.isFinite(time) ? time : 0;
+
+    const queryParams = Array.isArray(req.queryString) && req.queryString.length
+      ? req.queryString.map((q) => ({ name: q.name, value: q.value }))
+      : urlInfo.queryParams;
+
+    const reqBodyText = req.postData?.text ?? null;
+    const reqMimeType = req.postData?.mimeType ?? '';
+    let reqJson = null;
+    if (reqBodyText && (reqMimeType.includes('json') || reqBodyText.trim().startsWith('{') || reqBodyText.trim().startsWith('['))) {
+      try { reqJson = JSON.parse(reqBodyText); } catch { /* ignore */ }
+    }
+
+    const resBodyText = res.content?.text ?? null;
+    const resMimeType = res.content?.mimeType ?? '';
+    let resJson = null;
+    if (resBodyText && (resMimeType.includes('json') || resBodyText.trim().startsWith('{') || resBodyText.trim().startsWith('['))) {
+      try { resJson = JSON.parse(resBodyText); } catch { /* ignore */ }
+    }
+
+    const graphql = detectGraphQL(urlInfo.pathname, reqJson || reqBodyText);
+    if (graphql) {
+      graphqlOps.push({ entryIndex: index, ...graphql, url: req.url, status });
+    }
+
+    return {
+      index,
+      startedDateTime: entry.startedDateTime || null,
+      time,
+      timings: entry.timings || {},
+      method,
+      url: req.url || '',
+      origin: urlInfo.origin,
+      host: urlInfo.host,
+      pathname: urlInfo.pathname,
+      httpVersion: req.httpVersion || 'HTTP/1.1',
+      status,
+      statusText: res.statusText || '',
+      mimeType: resMimeType,
+      headers: req.headers || [],
+      headerMap: headerListToMap(req.headers || []),
+      responseHeaders: res.headers || [],
+      responseHeaderMap: headerListToMap(res.headers || []),
+      queryParams,
+      cookies: req.cookies || [],
+      responseCookies: res.cookies || [],
+      requestBody: reqBodyText,
+      requestJson: reqJson,
+      requestMimeType: reqMimeType,
+      requestParams: req.postData?.params || [],
+      responseBody: resBodyText,
+      responseJson: resJson,
+      graphql,
+    };
+  });
+
+  return {
+    version: log.version || '1.2',
+    creator: log.creator || { name: 'unknown', version: '0' },
+    entries,
+    graphqlOps,
+    rawHar: raw,
+    summary: {
+      totalEntries: entries.length,
+      hosts: Array.from(hosts),
+      methods,
+      statusBuckets,
+      graphqlCount: graphqlOps.length,
+      totalTimeMs: Math.round(totalTimeMs * 100) / 100,
+    },
+  };
+}
+
+function isSensitiveKeyName(key) {
+  if (!key) return false;
+  const k = String(key);
+  if (SENSITIVE_FIELD_NAMES.has(k) || SENSITIVE_FIELD_NAMES.has(k.toLowerCase())) return true;
+  const lower = k.toLowerCase();
+  return (
+    lower.endsWith('_secret') ||
+    lower.endsWith('_token') ||
+    lower.endsWith('_apikey') ||
+    lower.endsWith('_api_key') ||
+    lower.includes('password') ||
+    lower.includes('client_secret')
+  );
+}
+
+/**
+ * Deterministic Secret & PII Scanner + Redactor for HAR 1.2 files.
+ * Repeated identical secrets receive the exact same deterministic placeholder.
+ */
+function scanAndRedactHar(harInput, options = {}) {
+  const {
+    includeEmails = false,
+    includeIpv4 = false,
+  } = options;
+
+  const rawHar = typeof harInput === 'string' ? JSON.parse(harInput) : harInput;
+  if (!rawHar || !rawHar.log || !Array.isArray(rawHar.log.entries)) {
+    throw new Error('Invalid HAR 1.2 object for redaction');
+  }
+
+  const sanitizedHar = deepClone(rawHar);
+  const secretToPlaceholder = new Map();
+  const typeCounters = {};
+  const findings = [];
+
+  function getPlaceholder(type, rawSecret) {
+    const key = String(rawSecret);
+    if (secretToPlaceholder.has(key)) {
+      return secretToPlaceholder.get(key);
+    }
+    typeCounters[type] = (typeCounters[type] || 0) + 1;
+    const ph = `<REDACTED_${type}_${typeCounters[type]}>`;
+    secretToPlaceholder.set(key, ph);
+    return ph;
+  }
+
+  function recordFinding(type, location, entryIndex, rawSecret, placeholder) {
+    findings.push({
+      type,
+      location,
+      entryIndex,
+      maskedPreview: maskPreview(rawSecret),
+      placeholder,
+    });
+  }
+
+  function redactInlineString(str, location, entryIndex) {
+    if (typeof str !== 'string' || !str) return str;
+    let out = str;
+
+    for (const pat of INLINE_PATTERNS) {
+      pat.re.lastIndex = 0;
+      out = out.replace(pat.re, (fullMatch, g1) => {
+        const target = pat.group ? g1 : fullMatch;
+        if (!target || isAlreadyPlaceholder(target) || target.startsWith('<REDACTED_')) {
+          return fullMatch;
+        }
+        const ph = getPlaceholder(pat.type, target);
+        recordFinding(pat.type, location, entryIndex, target, ph);
+        return pat.group ? fullMatch.replace(target, ph) : ph;
+      });
+    }
+
+    if (includeEmails) {
+      EMAIL_RE.lastIndex = 0;
+      out = out.replace(EMAIL_RE, (m) => {
+        if (m.startsWith('<REDACTED_')) return m;
+        const ph = getPlaceholder('EMAIL', m);
+        recordFinding('EMAIL', location, entryIndex, m, ph);
+        return ph;
+      });
+    }
+
+    if (includeIpv4) {
+      IPV4_RE.lastIndex = 0;
+      out = out.replace(IPV4_RE, (m) => {
+        if (m === '127.0.0.1' || m === '0.0.0.0') return m;
+        const ph = getPlaceholder('IPV4', m);
+        recordFinding('IPV4', location, entryIndex, m, ph);
+        return ph;
+      });
+    }
+
+    return out;
+  }
+
+  function redactCookieHeaderValue(cookieVal, location, entryIndex, isSetCookie = false) {
+    if (typeof cookieVal !== 'string' || !cookieVal) return cookieVal;
+    const parts = cookieVal.split(';');
+    const cookieAttrs = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly', 'priority', 'partitioned']);
+    const redactedParts = parts.map((part, idx) => {
+      const trimmed = part.trim();
+      if (!trimmed) return part;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) return part;
+      const name = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim();
+      if (!val || isAlreadyPlaceholder(val)) return part;
+      if (isSetCookie && idx > 0 && cookieAttrs.has(name.toLowerCase())) {
+        return part;
+      }
+      // Check if value itself contains JWT or structured token first
+      const inlineChecked = redactInlineString(val, `${location}[${name}]`, entryIndex);
+      if (inlineChecked !== val) {
+        return part.replace(val, inlineChecked);
+      }
+      const ph = getPlaceholder('COOKIE', val);
+      recordFinding('COOKIE', `${location}[${name}]`, entryIndex, val, ph);
+      return part.replace(val, ph);
+    });
+    return redactedParts.join(';');
+  }
+
+  function redactJsonNode(node, location, entryIndex) {
+    if (node === null || node === undefined) return node;
+    if (typeof node === 'string') {
+      return redactInlineString(node, location, entryIndex);
+    }
+    if (Array.isArray(node)) {
+      return node.map((item, i) => redactJsonNode(item, `${location}[${i}]`, entryIndex));
+    }
+    if (typeof node === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(node)) {
+        const childLoc = `${location}.${k}`;
+        if (isSensitiveKeyName(k) && typeof v === 'string' && v.trim() && !isAlreadyPlaceholder(v)) {
+          const inlineChecked = redactInlineString(v, childLoc, entryIndex);
+          if (inlineChecked !== v && inlineChecked.includes('<REDACTED_')) {
+            out[k] = inlineChecked;
+          } else {
+            const phType = k.toLowerCase().includes('password') ? 'PASSWORD'
+              : k.toLowerCase().includes('api') ? 'API_KEY'
+                : 'SECRET';
+            const ph = getPlaceholder(phType, v);
+            recordFinding(phType, childLoc, entryIndex, v, ph);
+            out[k] = ph;
+          }
+        } else {
+          out[k] = redactJsonNode(v, childLoc, entryIndex);
+        }
+      }
+      return out;
+    }
+    return node;
+  }
+
+  function redactBodyString(text, mimeType, location, entryIndex) {
+    if (typeof text !== 'string' || !text) return text;
+    const trimmed = text.trim();
+    if ((mimeType || '').includes('json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(text);
+        const redacted = redactJsonNode(parsed, location, entryIndex);
+        return JSON.stringify(redacted);
+      } catch {
+        // Fall through to form/inline redaction
+      }
+    }
+    if ((mimeType || '').includes('x-www-form-urlencoded') || (/^[^=\s]+=[^&]*(&[^=\s]+=[^&]*)*$/.test(trimmed))) {
+      const params = new URLSearchParams(text);
+      let mutated = false;
+      for (const [k, v] of Array.from(params.entries())) {
+        if (!v || isAlreadyPlaceholder(v)) continue;
+        if (isSensitiveKeyName(k)) {
+          const inlineChecked = redactInlineString(v, `${location}.${k}`, entryIndex);
+          if (inlineChecked !== v) {
+            params.set(k, inlineChecked);
+          } else {
+            const ph = getPlaceholder('SECRET', v);
+            recordFinding('SECRET', `${location}.${k}`, entryIndex, v, ph);
+            params.set(k, ph);
+          }
+          mutated = true;
+        } else {
+          const inlineChecked = redactInlineString(v, `${location}.${k}`, entryIndex);
+          if (inlineChecked !== v) {
+            params.set(k, inlineChecked);
+            mutated = true;
+          }
+        }
+      }
+      return mutated ? params.toString() : redactInlineString(text, location, entryIndex);
+    }
+    return redactInlineString(text, location, entryIndex);
+  }
+
+  function redactUrlString(rawUrl, location, entryIndex) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
+    try {
+      const u = new URL(rawUrl);
+      let mutated = false;
+      if (u.password) {
+        const ph = getPlaceholder('PASSWORD', u.password);
+        recordFinding('PASSWORD', `${location}.userinfo`, entryIndex, u.password, ph);
+        u.password = ph;
+        mutated = true;
+      }
+      for (const [k, v] of Array.from(u.searchParams.entries())) {
+        if (!v || isAlreadyPlaceholder(v)) continue;
+        if (isSensitiveKeyName(k)) {
+          const inlineChecked = redactInlineString(v, `${location}?${k}`, entryIndex);
+          if (inlineChecked !== v) {
+            u.searchParams.set(k, inlineChecked);
+          } else {
+            const ph = getPlaceholder('QUERY_SECRET', v);
+            recordFinding('QUERY_SECRET', `${location}?${k}`, entryIndex, v, ph);
+            u.searchParams.set(k, ph);
+          }
+          mutated = true;
+        } else {
+          const inlineChecked = redactInlineString(v, `${location}?${k}`, entryIndex);
+          if (inlineChecked !== v) {
+            u.searchParams.set(k, inlineChecked);
+            mutated = true;
+          }
+        }
+      }
+      const rebuilt = mutated ? decodeURIComponent(u.toString()) : rawUrl;
+      return redactInlineString(rebuilt, location, entryIndex);
+    } catch {
+      return redactInlineString(rawUrl, location, entryIndex);
+    }
+  }
+
+  function redactHeaderArray(headers, prefix, entryIndex) {
+    if (!Array.isArray(headers)) return;
+    for (const h of headers) {
+      if (!h || typeof h.name !== 'string' || typeof h.value !== 'string') continue;
+      const lower = h.name.toLowerCase();
+      const loc = `${prefix}.headers.${h.name}`;
+      if (!h.value.trim() || isAlreadyPlaceholder(h.value)) continue;
+
+      if (lower === 'cookie') {
+        h.value = redactCookieHeaderValue(h.value, loc, entryIndex, false);
+        continue;
+      }
+      if (lower === 'set-cookie') {
+        h.value = redactCookieHeaderValue(h.value, loc, entryIndex, true);
+        continue;
+      }
+      if (SENSITIVE_HEADERS.has(lower)) {
+        const inlineChecked = redactInlineString(h.value, loc, entryIndex);
+        if (inlineChecked !== h.value && inlineChecked.includes('<REDACTED_')) {
+          h.value = inlineChecked;
+        } else {
+          const phType = lower.includes('csrf') || lower.includes('xsrf')
+            ? 'CSRF_TOKEN'
+            : lower.includes('api-key') || lower.includes('apikey')
+              ? 'API_KEY'
+              : 'AUTH_HEADER';
+          const ph = getPlaceholder(phType, h.value);
+          recordFinding(phType, loc, entryIndex, h.value, ph);
+          h.value = ph;
+        }
+        continue;
+      }
+      h.value = redactInlineString(h.value, loc, entryIndex);
+    }
+  }
+
+  function redactCookieArray(cookies, prefix, entryIndex) {
+    if (!Array.isArray(cookies)) return;
+    for (const c of cookies) {
+      if (!c || typeof c.value !== 'string' || !c.value.trim() || isAlreadyPlaceholder(c.value)) continue;
+      const loc = `${prefix}.cookies.${c.name || 'unnamed'}`;
+      const inlineChecked = redactInlineString(c.value, loc, entryIndex);
+      if (inlineChecked !== c.value) {
+        c.value = inlineChecked;
+      } else {
+        const ph = getPlaceholder('COOKIE', c.value);
+        recordFinding('COOKIE', loc, entryIndex, c.value, ph);
+        c.value = ph;
+      }
+    }
+  }
+
+  sanitizedHar.log.entries.forEach((entry, entryIndex) => {
+    const req = entry.request;
+    const res = entry.response;
+
+    if (req) {
+      if (typeof req.url === 'string') {
+        req.url = redactUrlString(req.url, 'request.url', entryIndex);
+      }
+      redactHeaderArray(req.headers, 'request', entryIndex);
+      redactCookieArray(req.cookies, 'request', entryIndex);
+
+      if (Array.isArray(req.queryString)) {
+        for (const q of req.queryString) {
+          if (!q || typeof q.value !== 'string' || !q.value.trim() || isAlreadyPlaceholder(q.value)) continue;
+          const loc = `request.queryString.${q.name}`;
+          if (isSensitiveKeyName(q.name)) {
+            const inlineChecked = redactInlineString(q.value, loc, entryIndex);
+            if (inlineChecked !== q.value) {
+              q.value = inlineChecked;
+            } else {
+              const ph = getPlaceholder('QUERY_SECRET', q.value);
+              recordFinding('QUERY_SECRET', loc, entryIndex, q.value, ph);
+              q.value = ph;
+            }
+          } else {
+            q.value = redactInlineString(q.value, loc, entryIndex);
+          }
+        }
+      }
+
+      if (req.postData) {
+        if (typeof req.postData.text === 'string') {
+          req.postData.text = redactBodyString(
+            req.postData.text,
+            req.postData.mimeType || '',
+            'request.postData.text',
+            entryIndex
+          );
+        }
+        if (Array.isArray(req.postData.params)) {
+          for (const p of req.postData.params) {
+            if (!p || typeof p.value !== 'string' || !p.value.trim() || isAlreadyPlaceholder(p.value)) continue;
+            const loc = `request.postData.params.${p.name}`;
+            if (isSensitiveKeyName(p.name)) {
+              const inlineChecked = redactInlineString(p.value, loc, entryIndex);
+              if (inlineChecked !== p.value) {
+                p.value = inlineChecked;
+              } else {
+                const ph = getPlaceholder('SECRET', p.value);
+                recordFinding('SECRET', loc, entryIndex, p.value, ph);
+                p.value = ph;
+              }
+            } else {
+              p.value = redactInlineString(p.value, loc, entryIndex);
+            }
+          }
+        }
+      }
+    }
+
+    if (res) {
+      redactHeaderArray(res.headers, 'response', entryIndex);
+      redactCookieArray(res.cookies, 'response', entryIndex);
+      if (typeof res.redirectURL === 'string' && res.redirectURL) {
+        res.redirectURL = redactUrlString(res.redirectURL, 'response.redirectURL', entryIndex);
+      }
+      if (res.content && typeof res.content.text === 'string') {
+        res.content.text = redactBodyString(
+          res.content.text,
+          res.content.mimeType || '',
+          'response.content.text',
+          entryIndex
+        );
+      }
+    }
+  });
+
+  // Final second-pass sweep: replace any residual occurrences of already-discovered raw secrets
+  // anywhere in the serialized HAR (e.g. URL-encoded or embedded in free text).
+  if (secretToPlaceholder.size > 0) {
+    let serialized = JSON.stringify(sanitizedHar);
+    const orderedSecrets = Array.from(secretToPlaceholder.entries())
+      .filter(([raw]) => raw.length >= 6)
+      .sort((a, b) => b[0].length - a[0].length);
+    for (const [rawSecret, ph] of orderedSecrets) {
+      if (serialized.includes(rawSecret)) {
+        serialized = serialized.split(rawSecret).join(ph);
+      }
+      const enc = encodeURIComponent(rawSecret);
+      if (enc !== rawSecret && serialized.includes(enc)) {
+        serialized = serialized.split(enc).join(ph);
+      }
+    }
+    const swept = JSON.parse(serialized);
+    sanitizedHar.log = swept.log;
+  }
+
+  const byType = {};
+  for (const f of findings) {
+    byType[f.type] = (byType[f.type] || 0) + 1;
+  }
+
+  return {
+    sanitizedHar,
+    findings,
+    stats: {
+      totalEntries: sanitizedHar.log.entries.length,
+      totalFindings: findings.length,
+      uniqueSecrets: secretToPlaceholder.size,
+      byType,
+    },
+  };
+}
+
+
+/**
+ * ProtocolLens v0.5.0 — Offline JWT Decoder, Protobuf Wire + .proto Parser, OpenAPI 3.x/Swagger 2.0 Parser
+ * Zero external dependencies, pure ESM (browser + Node).
+ */
+
+function base64UrlToBytes(str) {
+  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+  while (b64.length % 4 !== 0) b64 += '=';
+  if (typeof atob === 'function') {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  return new Uint8Array(Buffer.from(b64, 'base64'));
+}
+
+function bytesToUtf8(bytes) {
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hexStr) {
+  const clean = String(hexStr || '')
+    .replace(/0x/gi, '')
+    .replace(/[^0-9a-fA-F]/g, '');
+  if (!clean.length || clean.length % 2 !== 0) {
+    throw new Error('Invalid hex input: must have an even non-zero number of hex characters');
+  }
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
+ * Offline JWT Decoder (no signature verification / zero network calls).
+ */
+function decodeJwt(token, { nowMs = Date.now() } = {}) {
+  const cleaned = String(token || '').trim().replace(/^Bearer\s+/i, '');
+  const parts = cleaned.split('.');
+  if (parts.length !== 3) {
+    throw new Error(`Invalid JWT format: expected 3 dot-separated segments, got ${parts.length}`);
+  }
+
+  const [rawHeader, rawPayload, rawSig] = parts;
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(bytesToUtf8(base64UrlToBytes(rawHeader)));
+  } catch (err) {
+    throw new Error(`Failed to decode JWT header JSON: ${err.message}`);
+  }
+  try {
+    payload = JSON.parse(bytesToUtf8(base64UrlToBytes(rawPayload)));
+  } catch (err) {
+    throw new Error(`Failed to decode JWT payload JSON: ${err.message}`);
+  }
+
+  const warnings = [];
+  const alg = header?.alg;
+  if (!alg || String(alg).toLowerCase() === 'none') {
+    warnings.push({
+      severity: 'critical',
+      code: 'ALG_NONE',
+      message: 'JWT uses unsecured algorithm "none" (or missing alg) — signature bypass risk.',
+    });
+  } else if (/^HS(256|384|512)$/i.test(String(alg))) {
+    warnings.push({
+      severity: 'info',
+      code: 'SYMMETRIC_ALG',
+      message: `Symmetric HMAC algorithm (${alg}) requires strong shared secret & algorithm pinning.`,
+    });
+  } else if (/^RS1|ES1|MD5/i.test(String(alg))) {
+    warnings.push({
+      severity: 'high',
+      code: 'WEAK_ALG',
+      message: `Weak cryptographic algorithm detected: ${alg}.`,
+    });
+  }
+
+  if (!rawSig) {
+    warnings.push({
+      severity: 'critical',
+      code: 'EMPTY_SIGNATURE',
+      message: 'JWT signature segment is empty.',
+    });
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const timestamps = {};
+  for (const key of ['iat', 'nbf', 'exp']) {
+    if (typeof payload[key] === 'number' && Number.isFinite(payload[key])) {
+      timestamps[key] = {
+        epoch: payload[key],
+        iso: new Date(payload[key] * 1000).toISOString(),
+        deltaSec: payload[key] - nowSec,
+      };
+    }
+  }
+
+  let expiryStatus = 'no_exp';
+  if (timestamps.exp) {
+    if (timestamps.exp.epoch <= nowSec) {
+      expiryStatus = 'expired';
+      warnings.push({
+        severity: 'warning',
+        code: 'TOKEN_EXPIRED',
+        message: `Token expired at ${timestamps.exp.iso}.`,
+      });
+    } else if (timestamps.nbf && timestamps.nbf.epoch > nowSec) {
+      expiryStatus = 'not_yet_valid';
+      warnings.push({
+        severity: 'warning',
+        code: 'TOKEN_NOT_YET_VALID',
+        message: `Token is not valid until ${timestamps.nbf.iso}.`,
+      });
+    } else {
+      expiryStatus = 'valid';
+    }
+  } else {
+    warnings.push({
+      severity: 'warning',
+      code: 'NO_EXP_CLAIM',
+      message: 'Token has no "exp" expiration claim.',
+    });
+  }
+
+  const sigBytes = rawSig ? base64UrlToBytes(rawSig) : new Uint8Array(0);
+
+  return {
+    header,
+    payload,
+    signature: {
+      raw: rawSig,
+      byteLength: sigBytes.length,
+      hexPreview: bytesToHex(sigBytes.slice(0, 16)) + (sigBytes.length > 16 ? '…' : ''),
+    },
+    timestamps,
+    expiryStatus,
+    warnings,
+  };
+}
+
+/**
+ * Schema-less Protobuf Wire Format Decoder (hex or base64).
+ */
+function readVarint(bytes, offset) {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  while (pos < bytes.length) {
+    const b = bytes[pos++];
+    result |= BigInt(b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      return { value: result, nextOffset: pos };
+    }
+    shift += 7n;
+    if (shift > 64n) {
+      throw new Error(`Varint overflow at byte offset ${offset}`);
+    }
+  }
+  throw new Error(`Truncated varint at byte offset ${offset}`);
+}
+
+function zigzagDecode(n) {
+  return (n >> 1n) ^ -(n & 1n);
+}
+
+function isPrintableUtf8(bytes) {
+  if (!bytes.length) return false;
+  try {
+    const str = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    let printable = 0;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+        printable++;
+      }
+    }
+    return printable / str.length >= 0.92;
+  } catch {
+    return false;
+  }
+}
+
+function decodeWireBytes(bytes, depth = 0, maxDepth = 6) {
+  const fields = [];
+  let offset = 0;
+
+  while (offset < bytes.length) {
+    const startOffset = offset;
+    const tagRes = readVarint(bytes, offset);
+    offset = tagRes.nextOffset;
+    const tag = Number(tagRes.value);
+    const wireType = tag & 0x07;
+    const fieldNumber = Number(tagRes.value >> 3n);
+
+    if (fieldNumber <= 0 || fieldNumber > 536870911) {
+      throw new Error(`Invalid protobuf field number ${fieldNumber} at offset ${startOffset}`);
+    }
+
+    if (wireType === 0) {
+      const valRes = readVarint(bytes, offset);
+      offset = valRes.nextOffset;
+      const u = valRes.value;
+      const s64 = BigInt.asIntN(64, u);
+      const zig = zigzagDecode(u);
+      fields.push({
+        fieldNumber,
+        wireType: 0,
+        wireTypeName: 'varint',
+        offset: startOffset,
+        length: offset - startOffset,
+        value: {
+          uint64: u.toString(),
+          int64: s64.toString(),
+          sint64: zig.toString(),
+          bool: u === 0n ? false : u === 1n ? true : undefined,
+        },
+      });
+    } else if (wireType === 1) {
+      if (offset + 8 > bytes.length) throw new Error(`Truncated 64-bit field at offset ${offset}`);
+      const slice = bytes.slice(offset, offset + 8);
+      const dv = new DataView(slice.buffer, slice.byteOffset, 8);
+      const uint64 = dv.getBigUint64(0, true);
+      const int64 = dv.getBigInt64(0, true);
+      const float64 = dv.getFloat64(0, true);
+      offset += 8;
+      fields.push({
+        fieldNumber,
+        wireType: 1,
+        wireTypeName: '64-bit',
+        offset: startOffset,
+        length: offset - startOffset,
+        value: {
+          hex: bytesToHex(slice),
+          fixed64: uint64.toString(),
+          sfixed64: int64.toString(),
+          double: Number.isFinite(float64) ? float64 : String(float64),
+        },
+      });
+    } else if (wireType === 2) {
+      const lenRes = readVarint(bytes, offset);
+      offset = lenRes.nextOffset;
+      const byteLen = Number(lenRes.value);
+      if (byteLen < 0 || offset + byteLen > bytes.length) {
+        throw new Error(`Invalid length-delimited size ${byteLen} at offset ${offset}`);
+      }
+      const slice = bytes.slice(offset, offset + byteLen);
+      offset += byteLen;
+
+      const valueObj = {
+        byteLength: byteLen,
+        hex: bytesToHex(slice),
+      };
+
+      let nested = null;
+      if (depth < maxDepth && slice.length >= 2) {
+        try {
+          const candidate = decodeWireBytes(slice, depth + 1, maxDepth);
+          // Heuristic: valid nested message consumes all bytes and has reasonable field numbers
+          if (candidate.length > 0 && candidate.every((f) => f.fieldNumber >= 1 && f.fieldNumber <= 10000)) {
+            nested = candidate;
+          }
+        } catch {
+          nested = null;
+        }
+      }
+
+      const printable = isPrintableUtf8(slice);
+      if (printable) {
+        valueObj.utf8 = bytesToUtf8(slice);
+      }
+      if (nested && (!printable || nested.some((f) => f.wireType === 2 || f.wireType === 0))) {
+        // Avoid treating plain ASCII strings as nested messages unless bytes contain non-ASCII or structure matches cleanly
+        const allAsciiAlpha = slice.every((b) => (b >= 32 && b <= 126));
+        if (!allAsciiAlpha || nested.length >= 2) {
+          valueObj.nested = nested;
+        }
+      }
+
+      fields.push({
+        fieldNumber,
+        wireType: 2,
+        wireTypeName: 'length-delimited',
+        offset: startOffset,
+        length: offset - startOffset,
+        value: valueObj,
+      });
+    } else if (wireType === 5) {
+      if (offset + 4 > bytes.length) throw new Error(`Truncated 32-bit field at offset ${offset}`);
+      const slice = bytes.slice(offset, offset + 4);
+      const dv = new DataView(slice.buffer, slice.byteOffset, 4);
+      const uint32 = dv.getUint32(0, true);
+      const int32 = dv.getInt32(0, true);
+      const float32 = dv.getFloat32(0, true);
+      offset += 4;
+      fields.push({
+        fieldNumber,
+        wireType: 5,
+        wireTypeName: '32-bit',
+        offset: startOffset,
+        length: offset - startOffset,
+        value: {
+          hex: bytesToHex(slice),
+          fixed32: uint32,
+          sfixed32: int32,
+          float: Number.isFinite(float32) ? Math.round(float32 * 1e6) / 1e6 : String(float32),
+        },
+      });
+    } else {
+      throw new Error(`Unsupported protobuf wireType ${wireType} at offset ${startOffset}`);
+    }
+  }
+
+  return fields;
+}
+function decodeProtobufWire(input, { encoding = 'auto' } = {}) {
+  const raw = String(input || '').trim();
+  if (!raw) throw new Error('Empty protobuf input');
+
+  let bytes;
+  let detectedEncoding = encoding;
+  if (encoding === 'hex') {
+    bytes = hexToBytes(raw);
+  } else if (encoding === 'base64') {
+    bytes = base64UrlToBytes(raw);
+  } else {
+    const stripped = raw.replace(/0x/gi, '').replace(/[\s:,-]+/g, '');
+    if (/^[0-9a-fA-F]+$/.test(stripped) && stripped.length % 2 === 0) {
+      bytes = hexToBytes(stripped);
+      detectedEncoding = 'hex';
+    } else {
+      bytes = base64UrlToBytes(raw);
+      detectedEncoding = 'base64';
+    }
+  }
+
+  const fields = decodeWireBytes(bytes, 0, 6);
+  return {
+    encoding: detectedEncoding,
+    byteLength: bytes.length,
+    hex: bytesToHex(bytes),
+    fields,
+  };
+}
+
+/**
+ * Lightweight .proto (proto2/proto3) schema parser.
+ */
+function parseProtoSchema(source) {
+  const text = String(source || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+
+  const syntaxMatch = text.match(/syntax\s*=\s*["']([^"']+)["']\s*;/);
+  const packageMatch = text.match(/package\s+([A-Za-z0-9_.]+)\s*;/);
+  const imports = Array.from(text.matchAll(/import\s+(?:public\s+)?["']([^"']+)["']\s*;/g)).map((m) => m[1]);
+
+  function extractBlocks(keyword, src) {
+    const blocks = [];
+    const re = new RegExp(`\\b${keyword}\\s+([A-Za-z0-9_]+)\\s*\\{`, 'g');
+    let match;
+    while ((match = re.exec(src)) !== null) {
+      const name = match[1];
+      let depth = 1;
+      let i = re.lastIndex;
+      const bodyStart = i;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') depth--;
+        i++;
+      }
+      const body = src.slice(bodyStart, i - 1);
+      blocks.push({ name, body });
+      re.lastIndex = i;
+    }
+    return blocks;
+  }
+
+  const enums = extractBlocks('enum', text).map(({ name, body }) => {
+    const values = [];
+    for (const line of body.split(';')) {
+      const m = line.trim().match(/^([A-Za-z0-9_]+)\s*=\s*(-?\d+)/);
+      if (m) values.push({ name: m[1], number: Number(m[2]) });
+    }
+    return { name, values };
+  });
+
+  const messages = extractBlocks('message', text).map(({ name, body }) => {
+    const fields = [];
+    // Strip nested blocks before scanning top-level fields
+    const flatBody = body.replace(/\b(?:message|enum|oneof)\s+[A-Za-z0-9_]+\s*\{[^{}]*\}/g, '');
+    for (const rawLine of flatBody.split(';')) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('option ') || line.startsWith('reserved ')) continue;
+      const mapMatch = line.match(/^map\s*<\s*([^,]+)\s*,\s*([^>]+)\s*>\s+([A-Za-z0-9_]+)\s*=\s*(\d+)/);
+      if (mapMatch) {
+        fields.push({
+          label: 'map',
+          type: `map<${mapMatch[1].trim()}, ${mapMatch[2].trim()}>`,
+          name: mapMatch[3],
+          number: Number(mapMatch[4]),
+        });
+        continue;
+      }
+      const fieldMatch = line.match(/^(?:(repeated|optional|required)\s+)?([A-Za-z0-9_.]+)\s+([A-Za-z0-9_]+)\s*=\s*(\d+)/);
+      if (fieldMatch) {
+        fields.push({
+          label: fieldMatch[1] || 'singular',
+          type: fieldMatch[2],
+          name: fieldMatch[3],
+          number: Number(fieldMatch[4]),
+        });
+      }
+    }
+    return { name, fields };
+  });
+
+  const services = extractBlocks('service', text).map(({ name, body }) => {
+    const rpcs = [];
+    const rpcRe = /rpc\s+([A-Za-z0-9_]+)\s*\(\s*(stream\s+)?([A-Za-z0-9_.]+)\s*\)\s*returns\s*\(\s*(stream\s+)?([A-Za-z0-9_.]+)\s*\)/g;
+    let m;
+    while ((m = rpcRe.exec(body)) !== null) {
+      rpcs.push({
+        name: m[1],
+        requestType: m[3],
+        requestStreaming: Boolean(m[2]),
+        responseType: m[5],
+        responseStreaming: Boolean(m[4]),
+      });
+    }
+    return { name, rpcs };
+  });
+
+  return {
+    syntax: syntaxMatch ? syntaxMatch[1] : 'proto3',
+    package: packageMatch ? packageMatch[1] : '',
+    imports,
+    messages,
+    enums,
+    services,
+  };
+}
+
+/**
+ * OpenAPI 3.x & Swagger 2.0 JSON Parser.
+ */
+function parseOpenApi(input) {
+  const doc = typeof input === 'string' ? JSON.parse(input) : input;
+  if (!doc || typeof doc !== 'object') {
+    throw new Error('Invalid OpenAPI document');
+  }
+  const isOpenApi3 = typeof doc.openapi === 'string';
+  const isSwagger2 = typeof doc.swagger === 'string';
+  if (!isOpenApi3 && !isSwagger2) {
+    throw new Error('Unsupported specification: expected "openapi" (3.x) or "swagger" (2.0) field');
+  }
+
+  const servers = isOpenApi3
+    ? (doc.servers || []).map((s) => s.url)
+    : [`${(doc.schemes && doc.schemes[0]) || 'https'}://${doc.host || 'api.example.com'}${doc.basePath || ''}`];
+
+  const schemas = isOpenApi3
+    ? (doc.components?.schemas || {})
+    : (doc.definitions || {});
+
+  const securitySchemes = isOpenApi3
+    ? (doc.components?.securitySchemes || {})
+    : (doc.securityDefinitions || {});
+
+  const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
+  const endpoints = [];
+
+  for (const [pathStr, pathItem] of Object.entries(doc.paths || {})) {
+    if (!pathItem || typeof pathItem !== 'object') continue;
+    const sharedParams = Array.isArray(pathItem.parameters) ? pathItem.parameters : [];
+    for (const method of HTTP_METHODS) {
+      const op = pathItem[method];
+      if (!op || typeof op !== 'object') continue;
+      const parameters = [...sharedParams, ...(Array.isArray(op.parameters) ? op.parameters : [])].map((p) => ({
+        name: p.name,
+        in: p.in,
+        required: Boolean(p.required),
+        type: p.schema?.type || p.type || 'string',
+        description: p.description || '',
+      }));
+
+      let requestBodySchema = null;
+      if (isOpenApi3 && op.requestBody?.content) {
+        const jsonContent = op.requestBody.content['application/json'] || Object.values(op.requestBody.content)[0];
+        requestBodySchema = jsonContent?.schema || null;
+      } else if (isSwagger2) {
+        const bodyParam = (op.parameters || []).find((p) => p.in === 'body');
+        if (bodyParam) requestBodySchema = bodyParam.schema || null;
+      }
+
+      const responses = {};
+      for (const [code, resp] of Object.entries(op.responses || {})) {
+        const schema = isOpenApi3
+          ? (resp.content?.['application/json']?.schema || null)
+          : (resp.schema || null);
+        responses[code] = {
+          description: resp.description || '',
+          schema,
+        };
+      }
+
+      endpoints.push({
+        method: method.toUpperCase(),
+        path: pathStr,
+        operationId: op.operationId || `${method}_${pathStr.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+        summary: op.summary || '',
+        description: op.description || '',
+        tags: op.tags || [],
+        parameters,
+        requestBodySchema,
+        responses,
+        security: op.security || doc.security || [],
+      });
+    }
+  }
+
+  return {
+    kind: 'openapi',
+    specVersion: doc.openapi || doc.swagger,
+    title: doc.info?.title || 'Untitled API',
+    version: doc.info?.version || '0.0.0',
+    description: doc.info?.description || '',
+    servers,
+    securitySchemes,
+    schemas,
+    endpoints,
+    summary: {
+      endpointCount: endpoints.length,
+      schemaCount: Object.keys(schemas).length,
+      securitySchemeCount: Object.keys(securitySchemes).length,
+    },
+  };
+}
+
+
+/**
+ * ProtocolLens v0.5.0 — Code & Mock Exporters (Zero external dependencies, pure ESM)
+ * Supports: Sanitized HAR, cURL (bash/powershell), Playwright Test, pytest+httpx,
+ * TypeScript Client, and zero-dep standalone node:http Mock Server.
+ */
+
+
+const SKIP_REQUEST_HEADERS = new Set([
+  'content-length',
+  'host',
+  'connection',
+  'accept-encoding',
+  'sec-ch-ua',
+  'sec-ch-ua-mobile',
+  'sec-ch-ua-platform',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'user-agent',
+  ':authority',
+  ':method',
+  ':path',
+  ':scheme',
+]);
+
+function normalizeEntries(input) {
+  if (Array.isArray(input)) return input;
+  if (input && Array.isArray(input.entries)) return input.entries;
+  if (input && input.sanitizedHar) return parseHar(input.sanitizedHar).entries;
+  if (input && input.log && Array.isArray(input.log.entries)) return parseHar(input).entries;
+  throw new Error('Expected HAR entries array or parsed HAR object');
+}
+
+function toSafeIdentifier(str, fallback = 'request') {
+  const cleaned = String(str || '')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!cleaned) return fallback;
+  return /^[0-9]/.test(cleaned) ? `op_${cleaned}` : cleaned;
+}
+
+function toPascalCase(str) {
+  return String(str || 'Model')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join('') || 'Model';
+}
+
+function toCamelCase(str) {
+  const p = toPascalCase(str);
+  return p.charAt(0).toLowerCase() + p.slice(1);
+}
+
+function filterReplayHeaders(headers = []) {
+  return headers.filter((h) => h && h.name && !SKIP_REQUEST_HEADERS.has(h.name.toLowerCase()));
+}
+
+function bashSingleQuote(str) {
+  return `'${String(str).replace(/'/g, `'\\''`)}'`;
+}
+
+function psDoubleQuote(str) {
+  return `"${String(str).replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$')}"`;
+}
+
+/**
+ * 1. Export formatted sanitized HAR JSON.
+ */
+function exportSanitizedHar(parsedOrRaw, options = {}) {
+  if (parsedOrRaw && parsedOrRaw.sanitizedHar) {
+    return JSON.stringify(parsedOrRaw.sanitizedHar, null, 2);
+  }
+  const harObj = parsedOrRaw?.rawHar || parsedOrRaw;
+  const { sanitizedHar } = scanAndRedactHar(harObj, options);
+  return JSON.stringify(sanitizedHar, null, 2);
+}
+
+/**
+ * 2. Export cURL commands for bash or PowerShell.
+ */
+function exportCurl(entriesInput, { shell = 'bash' } = {}) {
+  const entries = normalizeEntries(entriesInput);
+  const isPs = shell === 'powershell' || shell === 'pwsh';
+  const cont = isPs ? ' `' : ' \\';
+  const blocks = [];
+
+  for (const entry of entries) {
+    const headers = filterReplayHeaders(entry.headers);
+    const lines = [];
+    const headerComment = `# [${entry.index + 1}] ${entry.method} ${entry.pathname} (HTTP ${entry.status})`;
+    lines.push(headerComment);
+
+    const cmd = isPs ? 'curl.exe' : 'curl';
+    const quote = isPs ? psDoubleQuote : bashSingleQuote;
+    const parts = [`${cmd} -X ${entry.method} ${quote(entry.url)}`];
+
+    for (const h of headers) {
+      parts.push(`  -H ${quote(`${h.name}: ${h.value}`)}`);
+    }
+    if (entry.requestBody && !['GET', 'HEAD'].includes(entry.method)) {
+      parts.push(`  --data-raw ${quote(entry.requestBody)}`);
+    }
+    lines.push(parts.join(`${cont}\n`));
+    blocks.push(lines.join('\n'));
+  }
+
+  return blocks.join('\n\n') + '\n';
+}
+
+/**
+ * 3. Export runnable @playwright/test TypeScript API test suite.
+ */
+function exportPlaywrightTest(entriesInput) {
+  const entries = normalizeEntries(entriesInput);
+  const lines = [
+    `import { test, expect } from '@playwright/test';`,
+    ``,
+    `// Generated by ProtocolLens v0.5.0 — Zero-upload local HAR exporter`,
+    `const BASE_URL = process.env.BASE_URL || ${JSON.stringify(entries[0]?.origin || 'http://127.0.0.1:4010')};`,
+    ``,
+    `test.describe('ProtocolLens Replay Suite', () => {`,
+  ];
+
+  for (const entry of entries) {
+    const title = `${entry.index + 1}. ${entry.method} ${entry.pathname}`;
+    const headers = filterReplayHeaders(entry.headers);
+    const relUrl = entry.pathname + (entry.url.includes('?') ? entry.url.slice(entry.url.indexOf('?')) : '');
+
+    lines.push(`  test(${JSON.stringify(title)}, async ({ request }) => {`);
+    lines.push(`    const response = await request.fetch(\`\${BASE_URL}${relUrl}\`, {`);
+    lines.push(`      method: ${JSON.stringify(entry.method)},`);
+    if (headers.length) {
+      lines.push(`      headers: {`);
+      for (const h of headers) {
+        lines.push(`        ${JSON.stringify(h.name)}: ${JSON.stringify(h.value)},`);
+      }
+      lines.push(`      },`);
+    }
+    if (entry.requestBody && !['GET', 'HEAD'].includes(entry.method)) {
+      if (entry.requestJson) {
+        lines.push(`      data: ${JSON.stringify(entry.requestJson, null, 2).replace(/\n/g, '\n      ')},`);
+      } else {
+        lines.push(`      data: ${JSON.stringify(entry.requestBody)},`);
+      }
+    }
+    lines.push(`    });`);
+    if (entry.status > 0) {
+      lines.push(`    expect(response.status()).toBe(${entry.status});`);
+    } else {
+      lines.push(`    expect(response.ok()).toBeTruthy();`);
+    }
+    if (entry.mimeType && entry.mimeType.includes('json')) {
+      lines.push(`    const body = await response.json();`);
+      lines.push(`    expect(body).toBeTruthy();`);
+    }
+    lines.push(`  });`);
+    lines.push(``);
+  }
+
+  lines.push(`});`);
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * 4. Export runnable pytest + httpx Python test module.
+ */
+function exportPytestHttpx(entriesInput) {
+  const entries = normalizeEntries(entriesInput);
+  const defaultBase = entries[0]?.origin || 'http://127.0.0.1:4010';
+  const lines = [
+    `"""Generated by ProtocolLens v0.5.0 — pytest + httpx API replay suite."""`,
+    `import os`,
+    `import httpx`,
+    `import pytest`,
+    ``,
+    `BASE_URL = os.getenv("BASE_URL", ${JSON.stringify(defaultBase)})`,
+    ``,
+    ``,
+    `@pytest.fixture(scope="module")`,
+    `def client():`,
+    `    with httpx.Client(base_url=BASE_URL, timeout=15.0) as c:`,
+    `        yield c`,
+    ``,
+  ];
+
+  for (const entry of entries) {
+    const fnName = `test_${entry.index + 1}_${toSafeIdentifier(`${entry.method.toLowerCase()}_${entry.pathname}`)}`;
+    const headers = filterReplayHeaders(entry.headers);
+    const relUrl = entry.pathname + (entry.url.includes('?') ? entry.url.slice(entry.url.indexOf('?')) : '');
+
+    lines.push(``);
+    lines.push(`def ${fnName}(client: httpx.Client):`);
+    lines.push(`    headers = ${JSON.stringify(Object.fromEntries(headers.map((h) => [h.name, h.value])), null, 4).replace(/\n/g, '\n    ')}`);
+    if (entry.requestBody && !['GET', 'HEAD'].includes(entry.method)) {
+      if (entry.requestJson) {
+        lines.push(`    payload = ${JSON.stringify(entry.requestJson, null, 4).replace(/\n/g, '\n    ').replace(/\btrue\b/g, 'True').replace(/\bfalse\b/g, 'False').replace(/\bnull\b/g, 'None')}`);
+        lines.push(`    resp = client.request(${JSON.stringify(entry.method)}, ${JSON.stringify(relUrl)}, headers=headers, json=payload)`);
+      } else {
+        lines.push(`    resp = client.request(${JSON.stringify(entry.method)}, ${JSON.stringify(relUrl)}, headers=headers, content=${JSON.stringify(entry.requestBody)})`);
+      }
+    } else {
+      lines.push(`    resp = client.request(${JSON.stringify(entry.method)}, ${JSON.stringify(relUrl)}, headers=headers)`);
+    }
+    if (entry.status > 0) {
+      lines.push(`    assert resp.status_code == ${entry.status}`);
+    } else {
+      lines.push(`    assert resp.is_success`);
+    }
+    if (entry.mimeType && entry.mimeType.includes('json')) {
+      lines.push(`    assert resp.json() is not None`);
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
+function inferTsTypeFromValue(val, indent = '  ') {
+  if (val === null || val === undefined) return 'unknown';
+  if (typeof val === 'string') return 'string';
+  if (typeof val === 'number') return 'number';
+  if (typeof val === 'boolean') return 'boolean';
+  if (Array.isArray(val)) {
+    if (!val.length) return 'unknown[]';
+    return `${inferTsTypeFromValue(val[0], indent)}[]`;
+  }
+  if (typeof val === 'object') {
+    const entries = Object.entries(val);
+    if (!entries.length) return 'Record<string, unknown>';
+    const inner = entries.map(([k, v]) => `${indent}  ${/^[a-zA-Z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${inferTsTypeFromValue(v, indent + '  ')};`);
+    return `{\n${inner.join('\n')}\n${indent}}`;
+  }
+  return 'unknown';
+}
+
+function openApiSchemaToTs(schema, schemas = {}, indent = '  ') {
+  if (!schema || typeof schema !== 'object') return 'unknown';
+  if (schema.$ref) {
+    const name = schema.$ref.split('/').pop();
+    return toPascalCase(name);
+  }
+  if (Array.isArray(schema.enum)) {
+    return schema.enum.map((v) => JSON.stringify(v)).join(' | ');
+  }
+  if (schema.type === 'string') return 'string';
+  if (schema.type === 'integer' || schema.type === 'number') return 'number';
+  if (schema.type === 'boolean') return 'boolean';
+  if (schema.type === 'array') {
+    return `${openApiSchemaToTs(schema.items, schemas, indent)}[]`;
+  }
+  if (schema.type === 'object' || schema.properties) {
+    const req = new Set(schema.required || []);
+    const props = Object.entries(schema.properties || {});
+    if (!props.length) return 'Record<string, unknown>';
+    const inner = props.map(([k, v]) => {
+      const opt = req.has(k) ? '' : '?';
+      return `${indent}  ${/^[a-zA-Z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}${opt}: ${openApiSchemaToTs(v, schemas, indent + '  ')};`;
+    });
+    return `{\n${inner.join('\n')}\n${indent}}`;
+  }
+  return 'unknown';
+}
+
+function isOpenApiInput(specOrHar) {
+  if (!specOrHar || typeof specOrHar !== 'object') return false;
+  return specOrHar.kind === 'openapi' || typeof specOrHar.openapi === 'string' || typeof specOrHar.swagger === 'string';
+}
+
+/**
+ * 5. Export typed TypeScript interfaces + native fetch ApiClient from OpenAPI or HAR.
+ */
+function exportTypeScriptClient(specOrHar) {
+  if (isOpenApiInput(specOrHar)) {
+    const spec = specOrHar.kind === 'openapi' ? specOrHar : parseOpenApi(specOrHar);
+    const lines = [
+      `// Generated by ProtocolLens v0.5.0 from OpenAPI ${spec.specVersion} (${spec.title} v${spec.version})`,
+      ``,
+    ];
+
+    for (const [name, schema] of Object.entries(spec.schemas || {})) {
+      const typeName = toPascalCase(name);
+      lines.push(`export interface ${typeName} ${openApiSchemaToTs(schema, spec.schemas, '')}`);
+      lines.push(``);
+    }
+
+    lines.push(`export interface ApiClientOptions {`);
+    lines.push(`  baseUrl?: string;`);
+    lines.push(`  headers?: Record<string, string>;`);
+    lines.push(`  fetchImpl?: typeof fetch;`);
+    lines.push(`}`);
+    lines.push(``);
+    lines.push(`export class ApiClient {`);
+    lines.push(`  private readonly baseUrl: string;`);
+    lines.push(`  private readonly defaultHeaders: Record<string, string>;`);
+    lines.push(`  private readonly fetchImpl: typeof fetch;`);
+    lines.push(``);
+    lines.push(`  constructor(options: ApiClientOptions = {}) {`);
+    lines.push(`    this.baseUrl = (options.baseUrl || ${JSON.stringify(spec.servers[0] || 'http://127.0.0.1:4010')}).replace(/\\/$/, '');`);
+    lines.push(`    this.defaultHeaders = options.headers || {};`);
+    lines.push(`    this.fetchImpl = options.fetchImpl || globalThis.fetch;`);
+    lines.push(`  }`);
+    lines.push(``);
+
+    for (const ep of spec.endpoints) {
+      const methodName = toCamelCase(ep.operationId);
+      const pathParams = ep.parameters.filter((p) => p.in === 'path');
+      const queryParams = ep.parameters.filter((p) => p.in === 'query');
+      const hasBody = Boolean(ep.requestBodySchema);
+      const okResp = ep.responses['200'] || ep.responses['201'] || ep.responses['204'] || Object.values(ep.responses)[0];
+      const retType = okResp?.schema ? openApiSchemaToTs(okResp.schema, spec.schemas, '  ') : 'unknown';
+
+      const args = [];
+      if (pathParams.length) {
+        const shape = pathParams.map((p) => `${p.name}: ${p.type === 'integer' || p.type === 'number' ? 'number' : 'string'}`).join('; ');
+        args.push(`params: { ${shape} }`);
+      }
+      if (hasBody) {
+        args.push(`body: ${openApiSchemaToTs(ep.requestBodySchema, spec.schemas, '  ')}`);
+      }
+      if (queryParams.length) {
+        const shape = queryParams.map((p) => `${p.name}?: ${p.type === 'integer' || p.type === 'number' ? 'number' : 'string'}`).join('; ');
+        args.push(`query?: { ${shape} }`);
+      }
+
+      const pathExpr = ep.path.replace(/\{([^}]+)\}/g, (_, k) => `\${encodeURIComponent(String(params.${k}))}`);
+      lines.push(`  /** ${ep.method} ${ep.path}${ep.summary ? ` — ${ep.summary}` : ''} */`);
+      lines.push(`  async ${methodName}(${args.join(', ')}): Promise<${retType}> {`);
+      if (queryParams.length) {
+        lines.push(`    const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString() : '';`);
+        lines.push(`    const url = \`\${this.baseUrl}${pathExpr}\${qs}\`;`);
+      } else {
+        lines.push(`    const url = \`\${this.baseUrl}${pathExpr}\`;`);
+      }
+      lines.push(`    const res = await this.fetchImpl(url, {`);
+      lines.push(`      method: ${JSON.stringify(ep.method)},`);
+      lines.push(`      headers: { 'Content-Type': 'application/json', ...this.defaultHeaders },`);
+      if (hasBody) {
+        lines.push(`      body: JSON.stringify(body),`);
+      }
+      lines.push(`    });`);
+      lines.push(`    if (!res.ok) throw new Error(\`HTTP \${res.status}: \${await res.text()}\`);`);
+      lines.push(`    return (await res.json()) as ${retType};`);
+      lines.push(`  }`);
+      lines.push(``);
+    }
+
+    lines.push(`}`);
+    return lines.join('\n') + '\n';
+  }
+
+  // HAR -> TypeScript interfaces + client
+  const entries = normalizeEntries(specOrHar);
+  const lines = [
+    `// Generated by ProtocolLens v0.5.0 from HAR capture (${entries.length} endpoints)`,
+    ``,
+  ];
+
+  const seenNames = new Set();
+  const methodDefs = [];
+
+  for (const entry of entries) {
+    let baseName = toPascalCase(`${entry.method}_${entry.pathname}`);
+    if (seenNames.has(baseName)) baseName = `${baseName}${entry.index + 1}`;
+    seenNames.add(baseName);
+
+    const reqTypeName = `${baseName}Request`;
+    const resTypeName = `${baseName}Response`;
+    if (entry.requestJson && typeof entry.requestJson === 'object' && !Array.isArray(entry.requestJson)) {
+      lines.push(`export interface ${reqTypeName} ${inferTsTypeFromValue(entry.requestJson, '')}`);
+      lines.push(``);
+    }
+    if (entry.responseJson && typeof entry.responseJson === 'object' && !Array.isArray(entry.responseJson)) {
+      lines.push(`export interface ${resTypeName} ${inferTsTypeFromValue(entry.responseJson, '')}`);
+      lines.push(``);
+    }
+    methodDefs.push({ entry, baseName, reqTypeName, resTypeName });
+  }
+
+  lines.push(`export class CapturedApiClient {`);
+  lines.push(`  constructor(private readonly baseUrl = ${JSON.stringify(entries[0]?.origin || 'http://127.0.0.1:4010')}, private readonly headers: Record<string, string> = {}) {}`);
+  lines.push(``);
+
+  for (const { entry, baseName, reqTypeName, resTypeName } of methodDefs) {
+    const fnName = toCamelCase(baseName);
+    const hasReqInterface = entry.requestJson && typeof entry.requestJson === 'object' && !Array.isArray(entry.requestJson);
+    const hasResInterface = entry.responseJson && typeof entry.responseJson === 'object' && !Array.isArray(entry.responseJson);
+    const argStr = hasReqInterface ? `body: ${reqTypeName}` : '';
+    const retStr = hasResInterface ? resTypeName : 'unknown';
+
+    lines.push(`  async ${fnName}(${argStr}): Promise<${retStr}> {`);
+    lines.push(`    const res = await fetch(\`\${this.baseUrl}${entry.pathname}\`, {`);
+    lines.push(`      method: ${JSON.stringify(entry.method)},`);
+    lines.push(`      headers: { 'Content-Type': 'application/json', ...this.headers },`);
+    if (hasReqInterface) {
+      lines.push(`      body: JSON.stringify(body),`);
+    }
+    lines.push(`    });`);
+    lines.push(`    if (!res.ok) throw new Error(\`HTTP \${res.status}\`);`);
+    lines.push(`    return (await res.json()) as ${retStr};`);
+    lines.push(`  }`);
+    lines.push(``);
+  }
+
+  lines.push(`}`);
+  return lines.join('\n') + '\n';
+}
+
+function sampleFromOpenApiSchema(schema, schemas = {}, depth = 0) {
+  if (!schema || depth > 5) return {};
+  if (schema.example !== undefined) return schema.example;
+  if (schema.$ref) {
+    const name = schema.$ref.split('/').pop();
+    return sampleFromOpenApiSchema(schemas[name], schemas, depth + 1);
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
+  if (schema.type === 'string') {
+    if (schema.format === 'date-time') return '2026-12-06T12:00:00Z';
+    if (schema.format === 'uuid') return '00000000-0000-4000-8000-000000000001';
+    if (schema.format === 'email') return 'demo@example.invalid';
+    return 'sample_string';
+  }
+  if (schema.type === 'integer') return 42;
+  if (schema.type === 'number') return 19.99;
+  if (schema.type === 'boolean') return true;
+  if (schema.type === 'array') return [sampleFromOpenApiSchema(schema.items, schemas, depth + 1)];
+  if (schema.type === 'object' || schema.properties) {
+    const out = {};
+    for (const [k, v] of Object.entries(schema.properties || {})) {
+      out[k] = sampleFromOpenApiSchema(v, schemas, depth + 1);
+    }
+    return out;
+  }
+  return {};
+}
+
+/**
+ * 6. Export zero-dependency standalone node:http mock server (.mjs).
+ */
+function exportMockServer(specOrHar, { port = 4010 } = {}) {
+  const routes = [];
+
+  if (isOpenApiInput(specOrHar)) {
+    const spec = specOrHar.kind === 'openapi' ? specOrHar : parseOpenApi(specOrHar);
+    for (const ep of spec.endpoints) {
+      const statusStr = Object.keys(ep.responses).find((k) => k.startsWith('2')) || '200';
+      const status = Number(statusStr) || 200;
+      const respObj = ep.responses[statusStr];
+      const body = respObj?.schema ? sampleFromOpenApiSchema(respObj.schema, spec.schemas) : { ok: true, operationId: ep.operationId };
+      routes.push({
+        method: ep.method,
+        pathPattern: ep.path.replace(/\{([^}]+)\}/g, ':$1'),
+        status,
+        contentType: 'application/json; charset=utf-8',
+        body,
+      });
+    }
+  } else {
+    const entries = normalizeEntries(specOrHar);
+    for (const entry of entries) {
+      routes.push({
+        method: entry.method,
+        pathPattern: entry.pathname || '/',
+        status: entry.status || 200,
+        contentType: entry.mimeType || 'application/json; charset=utf-8',
+        body: entry.responseJson !== null ? entry.responseJson : (entry.responseBody ?? { ok: true }),
+      });
+    }
+  }
+
+  return `#!/usr/bin/env node
+// Generated by ProtocolLens v0.5.0 — Zero-dependency local mock server
+
+const PORT = Number(process.env.PORT || ${port});
+const ROUTES = ${JSON.stringify(routes, null, 2)};
+
+function matchPath(pattern, pathname) {
+  const pSegs = pattern.split('/').filter(Boolean);
+  const aSegs = pathname.split('/').filter(Boolean);
+  if (pSegs.length !== aSegs.length) return null;
+  const params = {};
+  for (let i = 0; i < pSegs.length; i++) {
+    if (pSegs[i].startsWith(':')) {
+      params[pSegs[i].slice(1)] = decodeURIComponent(aSegs[i]);
+    } else if (pSegs[i] !== aSegs[i]) {
+      return null;
+    }
+  }
+  return params;
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url || '/', \`http://127.0.0.1:\${PORT}\`);
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-API-Key');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  if (url.pathname === '/__health') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, routes: ROUTES.length }));
+    return;
+  }
+
+  const matched = ROUTES.find(
+    (r) => r.method === (req.method || 'GET').toUpperCase() && matchPath(r.pathPattern, url.pathname) !== null
+  );
+
+  if (!matched) {
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Not Found', method: req.method, path: url.pathname }));
+    return;
+  }
+
+  const payload = typeof matched.body === 'string' ? matched.body : JSON.stringify(matched.body, null, 2);
+  res.writeHead(matched.status, { 'Content-Type': matched.contentType });
+  res.end(payload);
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(\`ProtocolLens mock server listening on http://127.0.0.1:\${PORT} (\${ROUTES.length} routes)\`);
+});
+`;
+}
+
+
+    (function () {
+      const MODE = "jwt-decode";
+      const DL_NAME = "jwt_decoded.json";
+      const SAMPLE = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.FAKE_SIG_DEMO_0001";
+
+      const inBox = document.getElementById('inBox');
+      const outBox = document.getElementById('outBox');
+      const wbMeta = document.getElementById('wbMeta');
+      const outStats = document.getElementById('outStats');
+      const shellSel = document.getElementById('shellSel');
+
+      inBox.value = SAMPLE;
+      let lastOut = '';
+
+      function execute() {
+        const raw = inBox.value.trim();
+        if (!raw) {
+          outBox.textContent = '// Paste or upload input above.';
+          return;
+        }
+        try {
+          let out = '';
+          let summary = '';
+          if (MODE === 'har-sanitize') {
+            const res = scanAndRedactHar(raw);
+            out = exportSanitizedHar(res);
+            summary = res.stats.totalFindings + ' secrets redacted · ' + res.stats.uniqueSecrets + ' unique tokens';
+          } else if (MODE === 'har-playwright') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            out = exportPlaywrightTest(parsed);
+            summary = parsed.entries.length + ' Playwright tests (' + scan.stats.totalFindings + ' secrets redacted)';
+          } else if (MODE === 'har-curl') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            const sh = shellSel ? shellSel.value : 'bash';
+            out = exportCurl(parsed, { shell: sh });
+            summary = parsed.entries.length + ' ' + sh + ' commands (' + scan.stats.totalFindings + ' secrets redacted)';
+          } else if (MODE === 'har-pytest') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            out = exportPytestHttpx(parsed);
+            summary = parsed.entries.length + ' pytest functions (' + scan.stats.totalFindings + ' secrets redacted)';
+          } else if (MODE === 'har-mock') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            out = exportMockServer(parsed);
+            summary = parsed.entries.length + ' mock routes generated';
+          } else if (MODE === 'har-ts') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            out = exportTypeScriptClient(parsed);
+            summary = parsed.entries.length + ' typed client methods';
+          } else if (MODE === 'proto-wire') {
+            const dec = decodeProtobufWire(raw);
+            out = JSON.stringify(dec, null, 2);
+            summary = dec.byteLength + ' bytes · ' + dec.fields.length + ' wire fields';
+          } else if (MODE === 'jwt-decode') {
+            const dec = decodeJwt(raw);
+            out = JSON.stringify(dec, null, 2);
+            summary = 'status=' + dec.expiryStatus + ' · ' + dec.warnings.length + ' warnings';
+          } else if (MODE === 'openapi-ts') {
+            const spec = parseOpenApi(raw);
+            out = exportTypeScriptClient(spec);
+            summary = spec.summary.endpointCount + ' endpoints · ' + spec.summary.schemaCount + ' schemas';
+          } else if (MODE === 'openapi-mock') {
+            const spec = parseOpenApi(raw);
+            out = exportMockServer(spec);
+            summary = spec.summary.endpointCount + ' OpenAPI mock routes';
+          } else if (MODE === 'har-graphql') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            out = JSON.stringify({ redactedSecrets: scan.stats.totalFindings, operations: parsed.graphqlOps }, null, 2);
+            summary = parsed.graphqlOps.length + ' GraphQL ops · ' + scan.stats.totalFindings + ' secrets redacted';
+          } else if (MODE === 'har-oauth') {
+            const scan = scanAndRedactHar(raw);
+            const parsed = parseHar(scan.sanitizedHar);
+            const flow = parsed.entries.map((e) => ({
+              step: e.index + 1,
+              method: e.method,
+              path: e.pathname,
+              status: e.status,
+              queryParams: e.queryParams,
+              requestJson: e.requestJson,
+              responseJson: e.responseJson,
+            }));
+            out = JSON.stringify({ stats: scan.stats, findings: scan.findings, oauthSteps: flow }, null, 2);
+            summary = flow.length + ' OAuth2 steps · ' + scan.stats.totalFindings + ' secrets redacted';
+          }
+          lastOut = out;
+          outBox.textContent = out;
+          outStats.textContent = out.length + ' chars';
+          wbMeta.textContent = 'Offline OK · ' + summary;
+        } catch (err) {
+          outBox.textContent = 'Error: ' + err.message;
+          wbMeta.textContent = 'Parse error';
+        }
+      }
+
+      document.getElementById('btnRun').addEventListener('click', execute);
+      if (shellSel) shellSel.addEventListener('change', execute);
+      document.getElementById('btnCopy').addEventListener('click', () => {
+        if (lastOut) navigator.clipboard.writeText(lastOut).then(() => { wbMeta.textContent = 'Copied to clipboard'; });
+      });
+      document.getElementById('btnDl').addEventListener('click', () => {
+        if (!lastOut) return;
+        const blob = new Blob([lastOut], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = DL_NAME;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+      document.getElementById('filePick').addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = () => {
+          inBox.value = String(r.result || '');
+          document.getElementById('inStats').textContent = f.name + ' (' + f.size + ' B)';
+          execute();
+        };
+        r.readAsText(f);
+      });
+
+      execute();
+    })();
+  </script>
+</body>
+</html>

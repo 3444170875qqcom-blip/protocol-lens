@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package protocollens.telemetry.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARN = 2;
+  SEVERITY_ERROR = 3;
+}
+
+message DeviceMeta {
+  string device_id = 1;
+  uint32 firmware_rev = 2;
+}
+
+message TelemetryFrame {
+  uint64 seq_no = 1;
+  string sensor_name = 2;
+  DeviceMeta device = 3;
+  float temperature_c = 4;
+  double bus_voltage_v = 5;
+  Severity severity = 6;
+  map<string, string> labels = 7;
+}
+
+message IngestAck {
+  bool accepted = 1;
+  uint64 last_seq_no = 2;
+}
+
+service TelemetryIngest {
+  rpc PushFrame (TelemetryFrame) returns (IngestAck);
+  rpc StreamFrames (stream TelemetryFrame) returns (IngestAck);
+}

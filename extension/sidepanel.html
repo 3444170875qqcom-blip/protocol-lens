@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProtocolLens v0.5.0</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">ProtocolLens <span class="ver">v0.5</span></div>
+        <div class="brand-sub">100% Local · Zero Network Upload</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnLoadSample" class="btn btn-accent" type="button">Load Sample</button>
+      <label class="btn btn-primary" for="fileInput">Open File</label>
+      <input id="fileInput" type="file" accept=".har,.json,.proto,.txt" class="hidden" />
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="sanitizer" role="tab" aria-selected="true" type="button">HAR Sanitizer</button>
+    <button class="tab" data-tab="export" role="tab" aria-selected="false" type="button">Code &amp; Mock</button>
+    <button class="tab" data-tab="decoder" role="tab" aria-selected="false" type="button">JWT / Protobuf</button>
+    <button class="tab" data-tab="openapi" role="tab" aria-selected="false" type="button">OpenAPI</button>
+  </nav>
+
+  <div id="dropZone" class="drop-zone">
+    <div class="drop-title">Drop <code>.har</code>, <code>openapi.json</code>, or <code>.proto</code> here</div>
+    <div class="drop-hint">All parsing, redaction, and code generation execute strictly offline in browser memory.</div>
+  </div>
+
+  <div id="statusBar" class="status-bar hidden"></div>
+
+  <!-- TAB 1: HAR SANITIZER -->
+  <section id="panel-sanitizer" class="panel">
+    <div class="stats-grid" id="harStats">
+      <div class="stat"><div class="stat-v" id="stEntries">0</div><div class="stat-k">Entries</div></div>
+      <div class="stat"><div class="stat-v gold" id="stFindings">0</div><div class="stat-k">Secrets Redacted</div></div>
+      <div class="stat"><div class="stat-v green" id="stUnique">0</div><div class="stat-k">Correlated Tokens</div></div>
+      <div class="stat"><div class="stat-v" id="stGql">0</div><div class="stat-k">GraphQL Ops</div></div>
+    </div>
+
+    <div class="controls-row">
+      <label class="chk"><input id="optEmails" type="checkbox" /> Redact Emails</label>
+      <label class="chk"><input id="optIpv4" type="checkbox" /> Redact IPv4</label>
+      <div class="spacer"></div>
+      <button id="btnCopySafeHar" class="btn" type="button">Copy Safe HAR</button>
+      <button id="btnDlSafeHar" class="btn btn-primary" type="button">Download .har</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span>Detected Secrets &amp; Deterministic Placeholders</span>
+        <span class="mono muted" id="findingsBadge">0 findings</span>
+      </div>
+      <div id="findingsList" class="findings-list">
+        <div class="empty-msg">Drop a HAR file or click <strong>Load Sample</strong> to run deterministic secret scanning.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span>Captured Requests</span>
+        <span class="mono muted" id="hostsBadge">—</span>
+      </div>
+      <div id="entriesList" class="entries-list"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: CODE & MOCK EXPORT -->
+  <section id="panel-export" class="panel hidden">
+    <div class="controls-row">
+      <select id="exportFormat" class="select">
+        <option value="playwright">Playwright Test (.spec.ts)</option>
+        <option value="pytest">pytest + httpx (.py)</option>
+        <option value="curl">cURL (bash)</option>
+        <option value="curl-ps">cURL (PowerShell)</option>
+        <option value="ts">TypeScript Client (.ts)</option>
+        <option value="mock">Zero-Dep Node Mock Server (.mjs)</option>
+        <option value="safe-har">Sanitized HAR 1.2 (.har)</option>
+      </select>
+      <button id="btnCopyExport" class="btn" type="button">Copy</button>
+      <button id="btnDlExport" class="btn btn-primary" type="button">Download</button>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <span id="exportTitle">Generated Output (Auto-Sanitized)</span>
+        <span class="mono muted" id="exportMeta">0 bytes</span>
+      </div>
+      <pre id="exportPreview" class="code-out">// Load a HAR or OpenAPI file to generate runnable code.</pre>
+    </div>
+  </section>
+
+  <!-- TAB 3: JWT / PROTOBUF DECODER -->
+  <section id="panel-decoder" class="panel hidden">
+    <div class="card">
+      <div class="card-head">
+        <span>Offline JWT / Protobuf Wire / .proto Input</span>
+        <div class="mini-actions">
+          <button id="btnSampleJwt" class="btn btn-ghost" type="button">JWT Sample</button>
+          <button id="btnSampleProto" class="btn btn-ghost" type="button">Wire Hex Sample</button>
+        </div>
+      </div>
+      <textarea id="decoderInput" class="textarea mono" rows="4" placeholder="Paste JWT (eyJ...), Protobuf wire hex (0896011207...), base64, or .proto schema..."></textarea>
+      <div class="controls-row tight">
+        <button id="btnDecodeAuto" class="btn btn-primary" type="button">Auto Decode</button>
+        <button id="btnDecodeJwt" class="btn" type="button">Decode JWT</button>
+        <button id="btnDecodeProto" class="btn" type="button">Decode Protobuf Wire</button>
+        <button id="btnCopyDecode" class="btn btn-ghost" type="button">Copy JSON</button>
+      </div>
+    </div>
+
+    <div id="decoderWarnings" class="warnings-box hidden"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <span id="decoderModeLabel">Decoded Result</span>
+        <span class="mono muted" id="decoderMeta">Offline</span>
+      </div>
+      <pre id="decoderOutput" class="code-out">// Right-click any JWT or hex string on a page, or paste above.</pre>
+    </div>
+  </section>
+
+  <!-- TAB 4: OPENAPI INSPECTOR -->
+  <section id="panel-openapi" class="panel hidden">
+    <div class="controls-row">
+      <button id="btnLoadSampleSpec" class="btn btn-accent" type="button">Load Payments OpenAPI Sample</button>
+      <div class="spacer"></div>
+      <button id="btnSpecToTs" class="btn" type="button">Export TS Client</button>
+      <button id="btnSpecToMock" class="btn btn-primary" type="button">Export Mock Server</button>
+    </div>
+
+    <div class="card" id="specMetaCard">
+      <div class="card-head">
+        <span id="specTitle">No OpenAPI / Swagger JSON Loaded</span>
+        <span class="mono muted" id="specVersion">—</span>
+      </div>
+      <div id="specEndpoints" class="entries-list">
+        <div class="empty-msg">Drop an OpenAPI 3.x / Swagger 2.0 JSON file or load the built-in sample.</div>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

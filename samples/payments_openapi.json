@@ -1,0 +1,193 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PayDemo Checkout & Webhooks API",
+    "version": "1.4.0",
+    "description": "Synthetic OpenAPI 3.0 specification for ProtocolLens inspection, TypeScript client generation, and local mocking."
+  },
+  "servers": [
+    { "url": "https://api.paydemo.invalid/v1" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" },
+      "apiKeyHeader": { "type": "apiKey", "in": "header", "name": "X-API-Key" }
+    },
+    "schemas": {
+      "CheckoutSession": {
+        "type": "object",
+        "required": ["id", "status", "amount_cents", "currency"],
+        "properties": {
+          "id": { "type": "string", "example": "cs_demo_001" },
+          "status": { "type": "string", "enum": ["open", "paid", "expired"] },
+          "amount_cents": { "type": "integer", "example": 1900 },
+          "currency": { "type": "string", "example": "USD" },
+          "customer_email": { "type": "string", "format": "email", "example": "buyer@example.invalid" }
+        }
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "required": ["amount_cents", "currency"],
+        "properties": {
+          "amount_cents": { "type": "integer", "example": 1900 },
+          "currency": { "type": "string", "example": "USD" },
+          "customer_email": { "type": "string", "format": "email" }
+        }
+      },
+      "Refund": {
+        "type": "object",
+        "required": ["id", "session_id", "amount_cents", "status"],
+        "properties": {
+          "id": { "type": "string", "example": "re_demo_001" },
+          "session_id": { "type": "string", "example": "cs_demo_001" },
+          "amount_cents": { "type": "integer", "example": 1900 },
+          "status": { "type": "string", "enum": ["pending", "succeeded", "failed"] }
+        }
+      },
+      "WebhookEndpoint": {
+        "type": "object",
+        "required": ["id", "url", "enabled"],
+        "properties": {
+          "id": { "type": "string", "example": "we_demo_001" },
+          "url": { "type": "string", "example": "https://hooks.demoapp.invalid/payments" },
+          "enabled": { "type": "boolean", "example": true },
+          "events": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "paths": {
+    "/checkout/sessions": {
+      "get": {
+        "operationId": "listCheckoutSessions",
+        "summary": "List recent checkout sessions",
+        "tags": ["Checkout"],
+        "parameters": [
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer" } },
+          { "name": "status", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session list",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CheckoutSession" } }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCheckoutSession",
+        "summary": "Create a new checkout session",
+        "tags": ["Checkout"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created session",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckoutSession" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checkout/sessions/{sessionId}": {
+      "get": {
+        "operationId": "getCheckoutSession",
+        "summary": "Retrieve a single checkout session",
+        "tags": ["Checkout"],
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session detail",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckoutSession" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "expireCheckoutSession",
+        "summary": "Expire an open checkout session",
+        "tags": ["Checkout"],
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Expired session",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckoutSession" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/refunds": {
+      "post": {
+        "operationId": "createRefund",
+        "summary": "Issue a full or partial refund",
+        "tags": ["Refunds"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["session_id", "amount_cents"],
+                "properties": {
+                  "session_id": { "type": "string" },
+                  "amount_cents": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created refund",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Refund" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks": {
+      "get": {
+        "operationId": "listWebhookEndpoints",
+        "summary": "List configured webhook endpoints",
+        "tags": ["Webhooks"],
+        "responses": {
+          "200": {
+            "description": "Webhook endpoints",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookEndpoint" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

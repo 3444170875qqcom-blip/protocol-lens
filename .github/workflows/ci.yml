@@ -1,0 +1,38 @@
+name: CI — ProtocolLens Core, CLI, MCP & Packaging Suite
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Setup Python + Pillow for store assets
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow
+        run: pip install pillow
+      - name: Run full test suite
+        run: npm test
+      - name: Build 12 pSEO interactive pages & sitemap
+        run: npm run build:seo
+      - name: Build dual-store extension packages & assets
+        run: npm run build:pkg
+      - name: Verify ZIP archives & sitemap
+        run: |
+          test -f dist/protocollens-v0.5.0-chrome-edge.zip
+          test -f dist/protocollens-v0.5.0-firefox-amo.zip
+          python3 -c "import zipfile; z=zipfile.ZipFile('dist/protocollens-v0.5.0-chrome-edge.zip'); assert 'manifest.json' in z.namelist()"
+          python3 -c "import zipfile; z=zipfile.ZipFile('dist/protocollens-v0.5.0-firefox-amo.zip'); assert 'manifest.json' in z.namelist()"
+          test "$(ls -1 landing/tools/*.html | wc -l)" -eq 12
+          test "$(grep -c '<loc>' landing/sitemap.xml)" -eq 13

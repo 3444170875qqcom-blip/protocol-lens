@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProtocolLens v0.5 — Zero-Upload HAR Secret Sanitizer, Playwright/pytest/Mock Exporter &amp; Offline Wire Decoder</title>
+  <meta name="description" content="Sanitize HAR 1.2 files locally with deterministic secret placeholders, export runnable Playwright, pytest+httpx, cURL, TypeScript clients, and zero-dep Node mock servers, plus decode JWT and Protobuf wire bytes 100% offline." />
+  <style>
+    :root {
+      --paper: #f7f4ee;
+      --paper-2: #efeae0;
+      --ink: #16191c;
+      --ink-dim: #525962;
+      --line: #d7d0c3;
+      --dark: #111315;
+      --dark-2: #191d21;
+      --gold: #8c5e1a;
+      --gold-bright: #d49a3a;
+      --green: #4fb37c;
+      --red: #d96b6b;
+      --serif: Georgia, "Times New Roman", serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 15.5px; line-height: 1.62; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 0 22px; }
+    header { border-bottom: 1px solid var(--line); padding: 18px 0; }
+    .nav { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .logo { font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 0.4px; display: inline-flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; }
+    .logo-sq { width: 13px; height: 13px; border: 2px solid var(--gold); background: linear-gradient(135deg, var(--gold) 0 42%, transparent 42%); }
+    .nav-links { display: flex; gap: 18px; font-size: 13.5px; color: var(--ink-dim); flex-wrap: wrap; }
+    .nav-links a { color: inherit; text-decoration: none; }
+    .nav-links a:hover { color: var(--ink); }
+
+    .hero { padding: 54px 0 42px; border-bottom: 1px solid var(--line); }
+    .kicker { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 1.1px; color: var(--gold); margin-bottom: 14px; }
+    h1 { font-family: var(--serif); font-size: clamp(32px, 5vw, 47px); line-height: 1.14; font-weight: 400; margin: 0 0 18px; max-width: 840px; }
+    .lead { font-size: 17px; color: var(--ink-dim); max-width: 730px; margin: 0 0 26px; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .btn { display: inline-block; padding: 11px 20px; font-weight: 600; font-size: 14px; text-decoration: none; border-radius: 3px; cursor: pointer; border: 1px solid var(--ink); font-family: var(--sans); }
+    .btn-dark { background: var(--ink); color: var(--paper); }
+    .btn-dark:hover { background: #262b31; }
+    .btn-outline { background: transparent; color: var(--ink); border-color: var(--line); }
+    .btn-outline:hover { border-color: var(--ink); }
+    .cta-note { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); }
+
+    .bench { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 36px; }
+    .bench-cell { background: var(--paper); padding: 15px 17px; }
+    .bench-val { font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--ink); }
+    .bench-lbl { font-size: 12.5px; color: var(--ink-dim); margin-top: 3px; }
+
+    section.band { padding: 46px 0; border-bottom: 1px solid var(--line); }
+    h2 { font-family: var(--serif); font-size: 26px; font-weight: 400; margin: 0 0 10px; }
+    .sec-sub { color: var(--ink-dim); margin: 0 0 22px; max-width: 710px; }
+
+    .console { background: var(--dark); color: #e6eaee; border: 1px solid #262b31; border-radius: 4px; overflow: hidden; }
+    .console-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--dark-2); border-bottom: 1px solid #262b31; gap: 10px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .dtab { background: transparent; border: 1px solid #303740; color: #9aa4af; font-family: var(--mono); font-size: 12px; padding: 5px 11px; border-radius: 2px; cursor: pointer; }
+    .dtab.active { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(212, 154, 58, 0.14); }
+    .console-body { padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 760px) { .console-body { grid-template-columns: 1fr; } }
+    .pane-label { font-family: var(--mono); font-size: 11px; color: #9aa4af; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .console textarea, .console pre {
+      width: 100%;
+      min-height: 240px;
+      max-height: 300px;
+      margin: 0;
+      padding: 12px;
+      background: #0b0d0f;
+      border: 1px solid #2a3138;
+      color: #dce3ea;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      border-radius: 2px;
+      overflow: auto;
+      resize: vertical;
+    }
+    .run-btn { background: var(--gold-bright); color: #111315; border: none; font-family: var(--mono); font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 2px; cursor: pointer; }
+    .run-btn:hover { filter: brightness(1.08); }
+    .pill-ok { color: var(--green); font-family: var(--mono); font-size: 11.5px; }
+
+    .cols-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 24px; }
+    .feat h3 { font-size: 16px; margin: 0 0 6px; }
+    .feat p { margin: 0; color: var(--ink-dim); font-size: 14px; }
+
+    .tool-dir { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .tool-card { display: block; border: 1px solid var(--line); background: #fff; padding: 16px; text-decoration: none; color: inherit; transition: border-color 0.15s ease; border-radius: 2px; }
+    .tool-card:hover { border-color: var(--gold); }
+    .tool-card-tag { font-family: var(--mono); font-size: 11px; color: var(--gold); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px; }
+    .tool-card-title { font-family: var(--mono); font-weight: 700; font-size: 14.5px; margin-bottom: 5px; }
+    .tool-card-meta { font-size: 12.5px; color: var(--ink-dim); }
+
+    .suite-box { border: 1px solid var(--gold); background: var(--paper-2); padding: 20px 22px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .waitlist-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; max-width: 560px; }
+    .waitlist-form input { flex: 1 1 220px; padding: 10px 12px; border: 1px solid var(--line); background: #fff; font-size: 14px; font-family: var(--mono); border-radius: 3px; }
+    .msg-ok { font-family: var(--mono); font-size: 12.5px; color: var(--gold); margin-top: 10px; }
+    footer { padding: 26px 0 42px; font-size: 13px; color: var(--ink-dim); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    footer a { color: var(--gold); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="logo" href="./index.html"><span class="logo-sq"></span>ProtocolLens</a>
+      <nav class="nav-links">
+        <a href="#live" style="color:var(--gold);font-weight:700;">Live Offline Console</a>
+        <a href="#tools">12 Offline Tools</a>
+        <a href="#cli">CLI &amp; MCP</a>
+        <a href="#waitlist">Pro Waitlist</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="https://3444170875qqcom-blip.github.io/silicon-lens/" target="_blank" rel="noopener">SiliconLens ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="kicker">Chrome · Edge · Firefox · Node CLI · Stdio MCP · Zero Cloud Upload</div>
+        <h1>Sanitize HAR captures, decode JWT &amp; Protobuf wire bytes, and export runnable tests — 100% locally.</h1>
+        <p class="lead">
+          Never paste production cookies, bearer tokens, or internal API traces into random online converters again.
+          ProtocolLens deterministically redacts secrets with correlated placeholders and turns HAR or OpenAPI specs into
+          Playwright tests, pytest+httpx suites, cURL, TypeScript clients, and zero-dependency Node mock servers right in your browser.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-dark" href="#live">Try Live Offline Console</a>
+          <a class="btn btn-outline" href="./tools/har-sanitizer.html">Open Full HAR Sanitizer</a>
+          <span class="cta-note">v0.5.0 · Pure ESM · 0 network calls · MIT open-source core</span>
+        </div>
+
+        <div class="bench">
+          <div class="bench-cell">
+            <div class="bench-val">0 bytes uploaded</div>
+            <div class="bench-lbl">Runs offline in MV3 side panel, static HTML, CLI, or stdio MCP</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">&lt;REDACTED_JWT_1&gt;</div>
+            <div class="bench-lbl">Deterministic placeholders keep multi-request auth flows correlated</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">6 Code Exporters</div>
+            <div class="bench-lbl">Safe HAR, Playwright, pytest+httpx, cURL, TS Client, node:http Mock</div>
+          </div>
+          <div class="bench-cell">
+            <div class="bench-val">Wire + Schema</div>
+            <div class="bench-lbl">Offline JWT auditor, schema-less Protobuf hex decoder, OpenAPI 3.x</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="live" class="band">
+      <div class="wrap">
+        <h2>Live Offline Console (Zero Network Requests)</h2>
+        <p class="sec-sub">
+          Inspect how ProtocolLens redacts synthetic credentials, decodes JWT headers/claims with security checks, or unpacks raw Protobuf wire hex right inside this page.
+        </p>
+
+        <div class="console">
+          <div class="console-bar">
+            <div class="tabs">
+              <button class="dtab active" data-mode="har" type="button">HAR Secret Redactor</button>
+              <button class="dtab" data-mode="jwt" type="button">JWT Offline Decoder</button>
+              <button class="dtab" data-mode="proto" type="button">Protobuf Wire Hex</button>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center;">
+              <span class="pill-ok" id="liveMeta">Ready · Local JS</span>
+              <button class="run-btn" id="btnRunLive" type="button">Run Locally</button>
+            </div>
+          </div>
+          <div class="console-body">
+            <div>
+              <div class="pane-label"><span id="inLabel">Input HAR 1.2 JSON</span><span>Synthetic Demo Data</span></div>
+              <textarea id="liveInput" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <div class="pane-label"><span id="outLabel">Sanitized Output</span><span id="outStats">—</span></div>
+              <pre id="liveOutput"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tools" class="band">
+      <div class="wrap">
+        <h2>12 Standalone Offline Browser Tools</h2>
+        <p class="sec-sub">Every tool below executes strictly client-side in your browser with zero tracking, zero analytics, and zero backend uploads.</p>
+        <!-- SEO_TOOLS_START -->
+        <div class="tool-dir">
+          <a class="tool-card" href="./tools/har-sanitizer.html">
+            <div class="tool-card-tag">HAR Security</div>
+            <div class="tool-card-title">HAR Sanitizer</div>
+            <div class="tool-card-meta">Deterministically redact Authorization headers, Cookies, JWTs, AWS/GitHub/Stripe keys, and sensi…</div>
+          </a>
+          <a class="tool-card" href="./tools/har-to-playwright.html">
+            <div class="tool-card-tag">E2E Testing</div>
+            <div class="tool-card-title">HAR → Playwright</div>
+            <div class="tool-card-meta">Auto-redact secrets and convert browser HAR 1.2 captures into runnable @playwright/test API spec…</div>
+          </a>
+          <a class="tool-card" href="./tools/har-to-curl.html">
+            <div class="tool-card-tag">CLI Replay</div>
+            <div class="tool-card-title">HAR → cURL</div>
+            <div class="tool-card-meta">Convert sanitized HAR network traces into clean multi-line bash curl or Windows PowerShell curl.…</div>
+          </a>
+          <a class="tool-card" href="./tools/har-to-pytest.html">
+            <div class="tool-card-tag">Python QA</div>
+            <div class="tool-card-title">HAR → pytest + httpx</div>
+            <div class="tool-card-meta">Turn browser HAR 1.2 traffic into structured Python pytest + httpx integration tests with auto-r…</div>
+          </a>
+          <a class="tool-card" href="./tools/har-to-mock-server.html">
+            <div class="tool-card-tag">Local Mocking</div>
+            <div class="tool-card-title">HAR → Mock Server</div>
+            <div class="tool-card-meta">Generate a standalone node:http ES module mock server (.mjs) directly from any sanitized HAR cap…</div>
+          </a>
+          <a class="tool-card" href="./tools/har-to-typescript.html">
+            <div class="tool-card-tag">SDK Generation</div>
+            <div class="tool-card-title">HAR → TypeScript</div>
+            <div class="tool-card-meta">Infer TypeScript request/response interfaces and a strongly-typed native fetch client class dire…</div>
+          </a>
+          <a class="tool-card" href="./tools/protobuf-hex-decoder.html">
+            <div class="tool-card-tag">Binary Wire</div>
+            <div class="tool-card-title">Protobuf Wire Decoder</div>
+            <div class="tool-card-meta">Decode raw Protobuf wire-format hex or base64 bytes into varint, zigzag sint, 32-bit/64-bit floa…</div>
+          </a>
+          <a class="tool-card" href="./tools/jwt-offline-decoder.html">
+            <div class="tool-card-tag">Auth Audit</div>
+            <div class="tool-card-title">JWT Offline Decoder</div>
+            <div class="tool-card-meta">Decode JWT headers and claims locally with exp/iat/nbf ISO timestamp conversion and instant alg:…</div>
+          </a>
+          <a class="tool-card" href="./tools/openapi-to-typescript.html">
+            <div class="tool-card-tag">OpenAPI 3.x</div>
+            <div class="tool-card-title">OpenAPI → TypeScript</div>
+            <div class="tool-card-meta">Parse OpenAPI 3.x or Swagger 2.0 JSON specifications locally and export typed TypeScript interfa…</div>
+          </a>
+          <a class="tool-card" href="./tools/openapi-to-mock.html">
+            <div class="tool-card-tag">OpenAPI Mocking</div>
+            <div class="tool-card-title">OpenAPI → Mock Server</div>
+            <div class="tool-card-meta">Turn any OpenAPI 3.x / Swagger 2.0 JSON spec into a runnable zero-dependency node:http mock serv…</div>
+          </a>
+          <a class="tool-card" href="./tools/graphql-har-extractor.html">
+            <div class="tool-card-tag">GraphQL</div>
+            <div class="tool-card-title">GraphQL HAR Extractor</div>
+            <div class="tool-card-meta">Extract GraphQL queries, mutations, operation names, and auto-redacted variables from browser HA…</div>
+          </a>
+          <a class="tool-card" href="./tools/oauth2-har-debugger.html">
+            <div class="tool-card-tag">OAuth2 / PKCE</div>
+            <div class="tool-card-title">OAuth2 HAR Debugger</div>
+            <div class="tool-card-meta">Inspect authorize, token exchange, and profile calls from OAuth2/PKCE HAR captures while determi…</div>
+          </a>
+        </div>
+        <!-- SEO_TOOLS_END -->
+      </div>
+    </section>
+
+    <section id="cli" class="band">
+      <div class="wrap">
+        <h2>One Pure-ESM Engine: Browser Extension, CLI &amp; AI Agent MCP</h2>
+        <p class="sec-sub">Install the side panel for Chrome/Edge/Firefox, run CI redaction gates via CLI, or connect Claude/Cursor/Antigravity through the zero-dependency stdio MCP server.</p>
+        <div class="cols-3">
+          <div class="feat">
+            <h3>1. Deterministic Secret Correlation</h3>
+            <p>Scans Authorization, Cookie, Set-Cookie, X-API-Key, JWT, AWS AKIA, GitHub tokens, Stripe keys, and sensitive JSON/query fields — mapping repeated tokens to identical placeholders.</p>
+          </div>
+          <div class="feat">
+            <h3>2. Instant Test &amp; Mock Generation</h3>
+            <p>Turn redacted HARs or OpenAPI 3.x specs directly into runnable <code>@playwright/test</code>, <code>pytest+httpx</code>, Bash/PowerShell cURL, TypeScript fetch clients, or standalone <code>node:http</code> mocks.</p>
+          </div>
+          <div class="feat">
+            <h3>3. Built-in Stdio MCP Server</h3>
+            <p>Expose <code>sanitize_har</code>, <code>export_from_har</code>, <code>decode_jwt</code>, and <code>decode_protobuf_hex</code> to coding agents so raw production credentials never enter LLM context.</p>
+          </div>
+        </div>
+        <pre style="margin-top:22px;background:var(--dark);color:#dce3ea;padding:16px;border-radius:4px;font-family:var(--mono);font-size:12.5px;overflow:auto;"># Sanitize a production HAR locally before sharing in Jira / Slack / AI chat
+node bin/protocollens.mjs sanitize samples/checkout_webhook.har --out safe.har
+
+# Export runnable Playwright or standalone Node mock server directly
+node bin/protocollens.mjs export samples/checkout_webhook.har --format playwright --out checkout.spec.ts
+node bin/protocollens.mjs export samples/payments_openapi.json --format mock --out mock_server.mjs
+
+# Decode JWT or Protobuf wire hex offline
+node bin/protocollens.mjs decode-proto 089601120b73656e736f725f6d61696e</pre>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wrap">
+        <div class="suite-box">
+          <div>
+            <div class="kicker" style="margin-bottom:4px;">SiliconSuite · Local-First Engineering Tools</div>
+            <h2 style="margin:0 0 6px;font-size:22px;">Also building firmware or hardware? Meet SiliconLens.</h2>
+            <p style="margin:0;color:var(--ink-dim);font-size:14px;">Our sibling zero-upload side panel turns semiconductor PDF datasheets into C headers, Rust <code>no_std</code>, CMSIS-SVD, and KiCad symbols offline.</p>
+          </div>
+          <a class="btn btn-dark" href="https://3444170875qqcom-blip.github.io/silicon-lens/" target="_blank" rel="noopener">Explore SiliconLens &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="waitlist" class="band">
+      <div class="wrap">
+        <h2>Team Policy Packs &amp; Early Access</h2>
+        <p class="sec-sub">ProtocolLens v0.5 core (Extension, CLI, MCP, and all 12 web tools) is free and MIT open-source. Join the waitlist for custom enterprise redaction rulesets and gRPC reflection packs.</p>
+        <form class="waitlist-form" action="https://formspree.io/f/xwlbegjp" method="POST">
+          <input type="hidden" name="product" value="ProtocolLens v0.5" />
+          <input type="email" name="email" required placeholder="engineer@company.com" aria-label="Email address" />
+          <button class="btn btn-dark" type="submit">Join Waitlist</button>
+        </form>
+        <div class="msg-ok">Zero spam · Unsubscribe anytime · Core tool remains 100% offline.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div>ProtocolLens v0.5.0 · Built by Zhiqiang Li · MIT License</div>
+    <div>
+      <a href="https://github.com/3444170875qqcom-blip/protocol-lens" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="./privacy.html">Privacy Policy</a> ·
+      <a href="./sitemap.xml">Sitemap</a> ·
+      <a href="https://3444170875qqcom-blip.github.io/silicon-lens/" target="_blank" rel="noopener">SiliconLens</a>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const SAMPLES = {
+        har: JSON.stringify({
+          log: {
+            version: "1.2",
+            creator: { name: "ProtocolLens Demo", version: "0.5.0" },
+            entries: [{
+              request: {
+                method: "POST",
+                url: "https://api.paydemo.invalid/v1/checkout?api_key=sk_test_FAKE_DEMO_000000000000",
+                headers: [
+                  { name: "Authorization", value: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwiZXhwIjoxODk2NTUwMDAwfQ.FAKE_SIG_DEMO_001" },
+                  { name: "Cookie", value: "session_id=sess_FAKE_DEMO_998877" }
+                ],
+                postData: { mimeType: "application/json", text: "{\"amount\":1900,\"webhook_secret\":\"whsec_FAKE_DEMO_112233\"}" }
+              },
+              response: {
+                status: 201,
+                headers: [{ name: "Set-Cookie", value: "session_id=sess_FAKE_DEMO_998877; Path=/; HttpOnly" }],
+                content: { mimeType: "application/json", text: "{\"id\":\"cs_01\",\"client_secret\":\"cs_FAKE_SECRET_4455\"}" }
+              }
+            }]
+          }
+        }, null, 2),
+        jwt: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.",
+        proto: "089601120b73656e736f725f6d61696e1a0c0a066465765f3031102a250000c841"
+      };
+
+      let mode = "har";
+      const inEl = document.getElementById("liveInput");
+      const outEl = document.getElementById("liveOutput");
+      const inLabel = document.getElementById("inLabel");
+      const outLabel = document.getElementById("outLabel");
+      const outStats = document.getElementById("outStats");
+      const metaEl = document.getElementById("liveMeta");
+
+      function b64uDecode(s) {
+        let b = s.replace(/-/g, "+").replace(/_/g, "/");
+        while (b.length % 4) b += "=";
+        return new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+      }
+
+      function quickRedactHar(rawText) {
+        const obj = JSON.parse(rawText);
+        const map = new Map();
+        const counts = {};
+        let found = 0;
+        const ph = (t, v) => {
+          if (map.has(v)) return map.get(v);
+          counts[t] = (counts[t] || 0) + 1;
+          const p = `<REDACTED_${t}_${counts[t]}>`;
+          map.set(v, p);
+          return p;
+        };
+        let str = JSON.stringify(obj, null, 2);
+        const rules = [
+          ["JWT", /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g],
+          ["STRIPE_KEY", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_]{8,}\b/g],
+          ["AWS_KEY", /\bAKIA[0-9A-Z]{16}\b/g],
+          ["GITHUB_TOKEN", /\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}\b/g],
+          ["COOKIE", /session_id=([^;"\s\\]+)/g],
+          ["SECRET", /"(?:webhook_secret|client_secret|password|access_token|refresh_token)"\s*:\s*"([^"]+)"/g]
+        ];
+        for (const [type, re] of rules) {
+          str = str.replace(re, (m, g1) => {
+            found++;
+            if (g1) return m.replace(g1, ph(type, g1));
+            return ph(type, m);
+          });
+        }
+        return { text: str, stats: `${found} replacements · ${map.size} unique tokens` };
+      }
+
+      function quickDecodeJwt(tok) {
+        const parts = tok.trim().replace(/^Bearer\s+/i, "").split(".");
+        if (parts.length !== 3) throw new Error("JWT must have 3 dot-separated segments");
+        const header = JSON.parse(b64uDecode(parts[0]));
+        const payload = JSON.parse(b64uDecode(parts[1]));
+        const warnings = [];
+        if (!header.alg || String(header.alg).toLowerCase() === "none") warnings.push("CRITICAL: alg=none unsecured token");
+        if (!parts[2]) warnings.push("CRITICAL: empty signature segment");
+        if (payload.exp) payload._exp_iso = new Date(payload.exp * 1000).toISOString();
+        return { text: JSON.stringify({ header, payload, warnings }, null, 2), stats: `${warnings.length} warnings` };
+      }
+
+      function quickDecodeProto(hex) {
+        const clean = hex.replace(/0x/gi, "").replace(/[^0-9a-fA-F]/g, "");
+        if (!clean || clean.length % 2) throw new Error("Invalid hex length");
+        const bytes = new Uint8Array(clean.length / 2);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+        function readV(b, o) {
+          let r = 0n, s = 0n;
+          while (o < b.length) {
+            const x = b[o++];
+            r |= BigInt(x & 127) << s;
+            if ((x & 128) === 0) return [r, o];
+            s += 7n;
+          }
+          throw new Error("Truncated varint");
+        }
+        function dec(b, d = 0) {
+          const out = [];
+          let o = 0;
+          while (o < b.length) {
+            const [tag, o1] = readV(b, o); o = o1;
+            const wt = Number(tag & 7n), fn = Number(tag >> 3n);
+            if (wt === 0) { const [v, o2] = readV(b, o); o = o2; out.push({ field: fn, wire: "varint", uint: v.toString() }); }
+            else if (wt === 2) {
+              const [len, o2] = readV(b, o); o = o2;
+              const sl = b.slice(o, o + Number(len)); o += Number(len);
+              const item = { field: fn, wire: "len-delim", bytes: sl.length, utf8: new TextDecoder().decode(sl) };
+              if (d < 3 && sl.length >= 2) { try { const n = dec(sl, d + 1); if (n.length && n.every(x => x.field > 0 && x.field < 500)) item.nested = n; } catch {} }
+              out.push(item);
+            } else if (wt === 5) {
+              const dv = new DataView(b.buffer, b.byteOffset + o, 4); o += 4;
+              out.push({ field: fn, wire: "32-bit", float: Math.round(dv.getFloat32(0, true) * 1e5) / 1e5, uint32: dv.getUint32(0, true) });
+            } else if (wt === 1) {
+              const dv = new DataView(b.buffer, b.byteOffset + o, 8); o += 8;
+              out.push({ field: fn, wire: "64-bit", double: dv.getFloat64(0, true) });
+            } else throw new Error("Unsupported wire type " + wt);
+          }
+          return out;
+        }
+        const fields = dec(bytes);
+        return { text: JSON.stringify({ byteLength: bytes.length, fields }, null, 2), stats: `${bytes.length} bytes · ${fields.length} fields` };
+      }
+
+      function run() {
+        try {
+          let res;
+          if (mode === "har") res = quickRedactHar(inEl.value);
+          else if (mode === "jwt") res = quickDecodeJwt(inEl.value);
+          else res = quickDecodeProto(inEl.value);
+          outEl.textContent = res.text;
+          outStats.textContent = res.stats;
+          metaEl.textContent = "Executed locally · 0 KB sent";
+        } catch (e) {
+          outEl.textContent = "Error: " + e.message;
+          outStats.textContent = "Parse error";
+        }
+      }
+
+      function setMode(next) {
+        mode = next;
+        document.querySelectorAll(".dtab").forEach(b => b.classList.toggle("active", b.dataset.mode === next));
+        inEl.value = SAMPLES[next];
+        inLabel.textContent = next === "har" ? "Input HAR 1.2 JSON" : next === "jwt" ? "Input JWT (alg: none demo)" : "Input Protobuf Wire Hex";
+        outLabel.textContent = next === "har" ? "Sanitized HAR Output" : next === "jwt" ? "Decoded JWT + Audit Warnings" : "Decoded Wire Fields";
+        run();
+      }
+
+      document.querySelectorAll(".dtab").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+      document.getElementById("btnRunLive").addEventListener("click", run);
+      setMode("har");
+    })();
+  </script>
+</body>
+</html>

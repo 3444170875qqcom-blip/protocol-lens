@@ -1,0 +1,40 @@
+{
+  "name": "protocollens",
+  "version": "0.5.0",
+  "description": "Zero-upload HAR secret sanitizer, Playwright/pytest/cURL/TS/mock exporter, offline JWT & Protobuf wire decoder, OpenAPI inspector, CLI & MCP server.",
+  "type": "module",
+  "author": "Zhiqiang Li",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3444170875qqcom-blip/protocol-lens.git"
+  },
+  "bin": {
+    "protocollens": "./bin/protocollens.mjs",
+    "protocollens-mcp": "./bin/protocollens-mcp.mjs"
+  },
+  "scripts": {
+    "test": "node tests/test_protocollens.mjs",
+    "build:seo": "node scripts/build_seo_pages.mjs",
+    "build:pkg": "node scripts/build_packages.mjs",
+    "cli": "node bin/protocollens.mjs",
+    "mcp": "node bin/protocollens-mcp.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "har",
+    "har-sanitizer",
+    "secret-redactor",
+    "playwright",
+    "pytest",
+    "protobuf",
+    "jwt",
+    "openapi",
+    "mock-server",
+    "mcp",
+    "chrome-extension",
+    "firefox-extension"
+  ]
+}
