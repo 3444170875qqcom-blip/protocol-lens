@@ -4,3 +4,7 @@ node_modules/
 .env
 .env.*
 dist/*.tmp
+
+# Internal launch drafts & build artifacts (published via GitHub Releases)
+launch/
+dist/
