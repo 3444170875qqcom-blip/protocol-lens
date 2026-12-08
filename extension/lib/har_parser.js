@@ -26,20 +26,13 @@ const SENSITIVE_FIELD_NAMES = new Set([
   'token',
   'api_key',
   'apikey',
-  'apiKey',
   'access_token',
-  'accessToken',
   'refresh_token',
-  'refreshToken',
   'id_token',
-  'idToken',
   'client_secret',
-  'clientSecret',
   'session_id',
-  'sessionId',
   'session_token',
   'private_key',
-  'privateKey',
   'webhook_secret',
   'csrf_token',
   'auth_token',
@@ -47,6 +40,8 @@ const SENSITIVE_FIELD_NAMES = new Set([
 ]);
 
 const PLACEHOLDER_RE = /^<REDACTED_[A-Z0-9_]+>$/;
+const PLACEHOLDER_SOURCE = '<REDACTED_[A-Z0-9_]+>';
+export const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const INLINE_PATTERNS = [
   { type: 'JWT', re: /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g },
@@ -58,20 +53,54 @@ const INLINE_PATTERNS = [
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+const IPV6_RE = /(?<![\w:])(?:[\da-f]*:){2,}[\da-f:.]+(?:%[\w.-]+)?|(?<![\w:])::(?![\w:])/gi;
 
-function deepClone(obj) {
-  return JSON.parse(JSON.stringify(obj));
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function maskPreview(raw) {
-  const str = String(raw || '');
-  if (str.length <= 8) return `${str.slice(0, 2)}***`;
-  if (str.length <= 18) return `${str.slice(0, 4)}…${str.slice(-3)}`;
-  return `${str.slice(0, 8)}…${str.slice(-4)}`;
+function isNamedValue(value) {
+  return isObject(value) && typeof value.name === 'string'
+    && (!('value' in value) || typeof value.value === 'string');
 }
 
-function isAlreadyPlaceholder(val) {
-  return typeof val === 'string' && PLACEHOLDER_RE.test(val.trim());
+function readHar(input) {
+  let raw = input;
+  if (typeof input === 'string') {
+    try {
+      raw = JSON.parse(input);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new Error('Invalid HAR 1.2 JSON');
+    }
+  }
+  if (!isObject(raw) || !isObject(raw.log) || !Array.isArray(raw.log.entries)) {
+    throw new Error('Invalid HAR 1.2 payload: missing log.entries array');
+  }
+  for (const [index, entry] of raw.log.entries.entries()) {
+    if (!isObject(entry) || ['request', 'response'].some((key) => key in entry && !isObject(entry[key]))) {
+      throw new Error(`Invalid HAR 1.2 entry at index ${index}`);
+    }
+    for (const message of [entry.request, entry.response]) {
+      if (!message) continue;
+      for (const key of ['headers', 'cookies', 'queryString']) {
+        if (key in message && (!Array.isArray(message[key]) || !message[key].every(isNamedValue))) {
+          throw new Error(`Invalid HAR 1.2 entry at index ${index}: invalid ${key}`);
+        }
+      }
+      for (const key of ['postData', 'content']) {
+        if (key in message && (!isObject(message[key])
+          || ['text', 'mimeType'].some((field) => field in message[key] && typeof message[key][field] !== 'string')
+          || ('params' in message[key] && (!Array.isArray(message[key].params) || !message[key].params.every(isNamedValue))))) {
+          throw new Error(`Invalid HAR 1.2 entry at index ${index}: invalid ${key}`);
+        }
+      }
+      if (['method', 'url', 'redirectURL'].some((key) => key in message && typeof message[key] !== 'string')) {
+        throw new Error(`Invalid HAR 1.2 entry at index ${index}: invalid request or redirect URL or method`);
+      }
+    }
+  }
+  return raw;
 }
 
 function safeParseUrl(rawUrl) {
@@ -96,7 +125,7 @@ function safeParseUrl(rawUrl) {
 }
 
 function headerListToMap(list = []) {
-  const out = {};
+  const out = Object.create(null);
   for (const h of list) {
     if (!h || typeof h.name !== 'string') continue;
     const key = h.name.toLowerCase();
@@ -149,11 +178,7 @@ function detectGraphQL(urlPath, requestBody) {
  * Parse a HAR 1.2 JSON string or object into a normalized inspection model.
  */
 export function parseHar(input) {
-  const raw = typeof input === 'string' ? JSON.parse(input) : input;
-  if (!raw || typeof raw !== 'object' || !raw.log || !Array.isArray(raw.log.entries)) {
-    throw new Error('Invalid HAR 1.2 payload: missing log.entries array');
-  }
-
+  const raw = readHar(input);
   const log = raw.log;
   const methods = {};
   const statusBuckets = {};
@@ -186,7 +211,9 @@ export function parseHar(input) {
       try { reqJson = JSON.parse(reqBodyText); } catch { /* ignore */ }
     }
 
-    const resBodyText = res.content?.text ?? null;
+    const resBodyText = res.content?.encoding === 'base64' && res.content.text
+      ? decodeBase64Text(res.content.text)
+      : res.content?.text ?? null;
     const resMimeType = res.content?.mimeType ?? '';
     let resJson = null;
     if (resBodyText && (resMimeType.includes('json') || resBodyText.trim().startsWith('{') || resBodyText.trim().startsWith('['))) {
@@ -246,392 +273,618 @@ export function parseHar(input) {
   };
 }
 
-function isSensitiveKeyName(key) {
-  if (!key) return false;
-  const k = String(key);
-  if (SENSITIVE_FIELD_NAMES.has(k) || SENSITIVE_FIELD_NAMES.has(k.toLowerCase())) return true;
-  const lower = k.toLowerCase();
-  return (
-    lower.endsWith('_secret') ||
-    lower.endsWith('_token') ||
-    lower.endsWith('_apikey') ||
-    lower.endsWith('_api_key') ||
-    lower.includes('password') ||
-    lower.includes('client_secret')
-  );
+function normalizeKey(key) {
+  return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/-/g, '_');
+}
+
+function keySet(policy, field) {
+  const keys = policy[field] === undefined ? [] : policy[field];
+  if (!Array.isArray(keys) || keys.some((key) => typeof key !== 'string' || !key)) {
+    throw new Error('Expected policy.' + field + ' to be an array of non-empty strings');
+  }
+  return new Set(keys.map((key) => key.toLowerCase()));
+}
+
+function compilePolicy(options) {
+  const policy = options.policy === undefined ? {} : options.policy;
+  if (!isObject(policy)) throw new Error('Expected policy to be a JSON object');
+  const threshold = policy.entropyThreshold === undefined ? options.entropyThreshold ?? 4.2 : policy.entropyThreshold;
+  if (!Number.isFinite(threshold) || threshold < 0) {
+    throw new Error('Expected policy.entropyThreshold to be a non-negative number');
+  }
+  for (const field of ['redactEmails', 'redactIps', 'detectEntropy']) {
+    if (field in policy && typeof policy[field] !== 'boolean') {
+      throw new Error('Expected policy.' + field + ' to be a boolean');
+    }
+  }
+  const custom = policy.customPatterns === undefined ? [] : policy.customPatterns;
+  if (!Array.isArray(custom)) throw new Error('Expected policy.customPatterns to be an array');
+  const patterns = custom.map((pattern, index) => {
+    const field = 'policy.customPatterns[' + index + ']';
+    if (!isObject(pattern) || typeof pattern.name !== 'string' || !/^[A-Za-z][A-Za-z0-9_ -]*$/.test(pattern.name)
+      || typeof pattern.regex !== 'string' || !pattern.regex
+      || ('flags' in pattern && typeof pattern.flags !== 'string')) {
+      throw new Error('Expected name, regex, and optional flags in ' + field);
+    }
+    const flags = pattern.flags ?? '';
+    try {
+      return { type: pattern.name.toUpperCase().replace(/[ -]/g, '_'),
+        re: new RegExp(pattern.regex, flags.includes('g') ? flags : flags + 'g') };
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new Error('Invalid regex or flags for ' + field);
+    }
+  });
+  if (options.includeEmails || policy.redactEmails) patterns.push({ type: 'EMAIL', re: EMAIL_RE });
+  if (options.includeIpv4 || policy.redactIps) {
+    if (policy.redactIps) patterns.push({ type: 'IPV6', re: IPV6_RE, accept: isPublicIpv6 });
+    patterns.push({ type: 'IPV4', re: IPV4_RE, accept: (value) => !['127.0.0.1', '0.0.0.0'].includes(value) });
+  }
+  return {
+    patterns: [...INLINE_PATTERNS, ...patterns],
+    allow: keySet(policy, 'allowKeys'),
+    deny: keySet(policy, 'denyKeys'),
+    entropy: policy.detectEntropy ?? options.detectEntropy ?? true,
+    threshold,
+  };
+}
+
+function isPublicIpv6(value) {
+  try {
+    const { hostname } = new URL('http://[' + value.split('%')[0] + ']/');
+    return hostname !== '[::1]' && hostname !== '[::]';
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return false;
+  }
+}
+
+export function computeShannonEntropy(str) {
+  const counts = new Map();
+  let length = 0;
+  for (const char of str) {
+    counts.set(char, (counts.get(char) ?? 0) + 1);
+    length++;
+  }
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const probability = count / length;
+    entropy -= probability * Math.log2(probability);
+  }
+  return entropy;
+}
+
+const MEDIA_TYPE_RE = /^(?:application|audio|font|image|message|model|multipart|text|video)\/[\w!#$&.^+-]+(?:\s*;.*)?$/i;
+const URL_SCHEME_RE = /^[a-z][a-z\d+.-]*:\/\//i;
+const COOKIE_ATTRIBUTES = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'priority']);
+const COOKIE_FLAGS = new Set(['secure', 'httponly', 'partitioned']);
+const COOKIE_DELIMITER_RE = /"(?:\\.|[^"\\])*"|;|,(?=\s*[^\s=;,]+\s*=)/g;
+const PERCENT_BYTES_RE = /%[0-7][\da-f]|%[cd][\da-f](?:%[89ab][\da-f])|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-4](?:%[89ab][\da-f]){3}/gi;
+
+function isOpaqueSecret(value, threshold) {
+  if (!/^[A-Za-z0-9._~+/=-]{24,}$/.test(value) || UUID_RE.test(value) || MEDIA_TYPE_RE.test(value)
+    || value.startsWith('//') || /^\d{4}-\d{2}-\d{2}(?:T|$)/i.test(value)) return false;
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[._~+/=-]/].filter((re) => re.test(value)).length;
+  return classes >= 2 && /[a-z]/i.test(value) && computeShannonEntropy(value) >= threshold;
+}
+
+function isSensitiveKey(key) {
+  return SENSITIVE_FIELD_NAMES.has(key) || /(?:^|_)(?:secret|token|apikey|api_key|private_key)$|password|client_secret/.test(key);
+}
+
+function fieldType(key, surface) {
+  if (key.includes('password')) return 'PASSWORD';
+  if (key.includes('api_key') || key.includes('apikey')) return 'API_KEY';
+  if (surface === 'header') return /[cx]srf/.test(key) ? 'CSRF_TOKEN' : 'AUTH_HEADER';
+  return surface === 'query' ? 'QUERY_SECRET' : 'SECRET';
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function decodePercentMatch(match) {
+  try {
+    return decodeURIComponent(match);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return match;
+  }
+}
+
+function decodeComponent(text, form = false) {
+  return (form ? text.replaceAll('+', ' ') : text).replace(PERCENT_BYTES_RE, decodePercentMatch);
+}
+
+function decodeBase64Text(text) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      .decode(Uint8Array.from(atob(text), (char) => char.charCodeAt(0)));
+  } catch (error) {
+    if (!(error instanceof TypeError) && error.name !== 'InvalidCharacterError') throw error;
+    return null;
+  }
+}
+
+function encodeBase64Text(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
+}
+
+function parseJsonBody(text) {
+  try {
+    return { value: JSON.parse(text) };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
+// Visit percent-decoded text with offsets back to the original string, so a match
+// can be replaced without decoding surrounding URL delimiters or unrelated data.
+function findEncodedMatches(text, visit) {
+  let starts;
+  let ends;
+  for (let depth = 0; ; depth++) {
+    visit(text, starts, ends);
+    let cursor = 0;
+    const nextStarts = [];
+    const nextEnds = [];
+    for (const match of text.matchAll(PERCENT_BYTES_RE)) {
+      const replacement = decodePercentMatch(match[0]);
+      if (replacement === match[0]) continue;
+      const start = match.index;
+      const end = start + match[0].length;
+      for (; cursor < start; cursor++) {
+        nextStarts.push(starts?.[cursor] ?? cursor);
+        nextEnds.push(ends?.[cursor] ?? (cursor + 1));
+      }
+      for (let index = 0; index < replacement.length; index++) {
+        nextStarts.push(starts?.[start] ?? start);
+        nextEnds.push(ends?.[end - 1] ?? end);
+      }
+      cursor = end;
+    }
+    if (!cursor) return;
+    if (depth === 15) throw new Error('HAR percent encoding exceeds 16 layers');
+    for (let index = cursor; index < text.length; index++) {
+      nextStarts.push(starts?.[index] ?? index);
+      nextEnds.push(ends?.[index] ?? (index + 1));
+    }
+    text = text.replace(PERCENT_BYTES_RE, decodePercentMatch);
+    starts = nextStarts;
+    ends = nextEnds;
+  }
+}
+
+function makeSecretSweep(secrets) {
+  if (!secrets.size) return (value) => value;
+  const candidates = Array.from(secrets.keys()).sort((left, right) => right.length - left.length).map((secret) => {
+    const escaped = escapeRegExp(secret);
+    // Avoid replacing every occurrence of a short credential inside ordinary words.
+    return /^\w{1,5}$/.test(secret) ? '(?<!\\w)' + escaped + '(?!\\w)' : escaped;
+  });
+  const matcher = new RegExp('(' + PLACEHOLDER_SOURCE + ')|' + candidates.join('|'), 'g');
+  return (value) => {
+    if (typeof value !== 'string' || !value) return value;
+    const replacements = [];
+    findEncodedMatches(value, (text, starts, ends) => {
+      for (const match of text.matchAll(matcher)) {
+        const start = starts?.[match.index] ?? match.index;
+        const end = ends?.[match.index + match[0].length - 1] ?? (match.index + match[0].length);
+        const placeholder = match[1] ?? secrets.get(match[0]);
+        const original = value.slice(start, end);
+        replacements.push({ start, end, value: match[1] ? original : original === match[0] ? placeholder : encodeURIComponent(placeholder) });
+      }
+    });
+    replacements.sort((left, right) => left.start - right.start || right.end - left.end);
+    let cursor = 0;
+    let result = '';
+    for (const replacement of replacements) {
+      if (replacement.start < cursor) continue;
+      result += value.slice(cursor, replacement.start) + replacement.value;
+      cursor = replacement.end;
+    }
+    return result + value.slice(cursor);
+  };
+}
+
+function renameKeys(object, keys, rename) {
+  const changed = keys.map(rename);
+  if (keys.every((key, index) => key === changed[index])) return keys;
+  const values = keys.map((key) => object[key]);
+  const names = new Set(changed);
+  const used = new Set();
+  for (const key of keys) delete object[key];
+  return changed.map((key, index) => {
+    let name = key;
+    let suffix = 2;
+    while (used.has(name)) {
+      do {
+        name = key + '_' + suffix++;
+      } while (names.has(name));
+    }
+    used.add(name);
+    Object.defineProperty(object, name, { value: values[index], writable: true, configurable: true, enumerable: true });
+    return name;
+  });
+}
+
+function rewriteJson(root, transform, rename) {
+  const wrapper = { root };
+  const pending = [{ container: wrapper, key: 'root', name: '', path: '', inherited: null }];
+  while (pending.length) {
+    const { container, key, name, path, inherited } = pending.pop();
+    const current = container[key];
+    const { value, rule } = transform(current, name, path, inherited, container, key);
+    container[key] = value;
+    if (value && typeof value === 'object') {
+      const array = Array.isArray(value);
+      const keys = Object.keys(value);
+      const outputKeys = !array && rename ? renameKeys(value, keys, rename) : keys;
+      for (let index = keys.length - 1; index >= 0; index--) {
+        const child = keys[index];
+        pending.push({
+          container: value, key: outputKeys[index], name: array ? '' : child,
+          path: array ? path + '[' + child + ']' : path + '.' + child, inherited: rule,
+        });
+      }
+    }
+  }
+  return wrapper.root;
+}
+
+function redactParams(text, visit) {
+  return text.split('&').map((part) => {
+    const equals = part.indexOf('=');
+    const rawKey = equals < 0 ? part : part.slice(0, equals);
+    const key = decodeComponent(rawKey, true);
+    const nextKey = visit(key, '', false);
+    const outputKey = key === nextKey ? rawKey : encodeURIComponent(nextKey);
+    if (equals < 0) return outputKey;
+    const rawValue = part.slice(equals + 1);
+    const value = decodeComponent(rawValue, true);
+    const nextValue = visit(value, key, true);
+    if (value === nextValue) return outputKey + '=' + rawValue;
+    const decoded = decodeComponent(nextValue);
+    return outputKey + '=' + encodeURIComponent(PLACEHOLDER_RE.test(decoded) ? decoded : nextValue);
+  }).join('&');
+}
+
+function cookieHeader(text, setCookie, handleValue) {
+  let cursor = 0;
+  let first = true;
+  let output = '';
+  function part(end) {
+    const chunk = text.slice(cursor, end);
+    const pair = /^(\s*)([^\s=]+)(\s*=\s*)([\s\S]*?)(\s*)$/.exec(chunk);
+    if (!pair) {
+      const trimmed = chunk.trim();
+      if (!trimmed || (setCookie && !first && COOKIE_FLAGS.has(trimmed.toLowerCase()))) return chunk;
+      return chunk.replace(trimmed, () => handleValue(trimmed, '', 'COOKIE'));
+    }
+    const [, leading, name, equals, value, trailing] = pair;
+    const type = setCookie && !first && COOKIE_ATTRIBUTES.has(name.toLowerCase()) ? null : 'COOKIE';
+    const quoted = value.startsWith('"') && value.endsWith('"') && value.length >= 2;
+    const updated = handleValue(quoted ? value.slice(1, -1) : value, name, type);
+    return leading + name + equals + (quoted ? '"' + updated + '"' : updated) + trailing;
+  }
+  for (const match of text.matchAll(COOKIE_DELIMITER_RE)) {
+    const delimiter = match[0];
+    if (delimiter !== ';' && !(setCookie && delimiter === ',')) continue;
+    output += part(match.index) + delimiter;
+    cursor = match.index + 1;
+    first = delimiter === ',';
+  }
+  return output + part(text.length);
+}
+
+function multipartBoundary(mime) {
+  return /(;\s*boundary\s*=\s*)(?:"([^"\r\n]+)"|([^;\s]+))/i.exec(mime);
+}
+
+function multipartBody(text, mime, changePart, malformed, changeBoundary) {
+  const declared = multipartBoundary(mime);
+  const boundary = declared?.[2] ?? declared?.[3];
+  if (!boundary || boundary.length > 70) return malformed();
+  const matcher = new RegExp('(^|\\r?\\n)--' + escapeRegExp(boundary) + '(--)?[\\t ]*(?=\\r?\\n|$)', 'g');
+  const delimiters = Array.from(text.matchAll(matcher));
+  if (delimiters.length < 2 || delimiters[0][2] || !delimiters.at(-1)[2]) return malformed();
+  const nextBoundary = changeBoundary(boundary);
+  const sections = [];
+  for (let index = 0; index < delimiters.length - 1; index++) {
+    const delimiter = delimiters[index];
+    const start = delimiter.index + delimiter[0].length;
+    const end = delimiters[index + 1].index;
+    if (delimiter[2]) return malformed();
+    const part = /^(\r?\n)([\s\S]*?)(\r?\n\r?\n)([\s\S]*)$/.exec(text.slice(start, end));
+    const disposition = part?.[2].match(/^content-disposition:\s*form-data([^\r\n]*)/im);
+    const parameter = disposition?.[1].match(/(?:^|;)\s*name\s*=\s*(?:"([^"]*)"|([^;\s]+))/i);
+    const name = parameter?.[1] ?? parameter?.[2];
+    if (!part || !name) return malformed();
+    const contentType = part[2].match(/^content-type:[\t ]*([^\r\n]+)/im)?.[1] ?? '';
+    sections.push({ name, contentType, delimiter: delimiter[0].replace('--' + boundary, () => '--' + nextBoundary), part });
+  }
+  return changePart(text.slice(0, delimiters[0].index), '', '', '')
+    + sections.map(({ name, contentType, delimiter, part }) => {
+      const [, leading, headers, separator, value] = part;
+      return delimiter + leading + changePart(value, name, contentType, headers, separator);
+    }).join('')
+    + delimiters.at(-1)[0].replace('--' + boundary, () => '--' + nextBoundary)
+    + changePart(text.slice(delimiters.at(-1).index + delimiters.at(-1)[0].length), '', '', '');
 }
 
 /**
- * Deterministic Secret & PII Scanner + Redactor for HAR 1.2 files.
- * Repeated identical secrets receive the exact same deterministic placeholder.
+ * Redact a HAR with deterministic placeholders. Explicit deny rules win over
+ * allow rules. Allow rules skip name/entropy heuristics; signature rules and
+ * the second-pass sweep still apply to those values.
  */
 export function scanAndRedactHar(harInput, options = {}) {
-  const {
-    includeEmails = false,
-    includeIpv4 = false,
-  } = options;
-
-  const rawHar = typeof harInput === 'string' ? JSON.parse(harInput) : harInput;
-  if (!rawHar || !rawHar.log || !Array.isArray(rawHar.log.entries)) {
-    throw new Error('Invalid HAR 1.2 object for redaction');
-  }
-
-  const sanitizedHar = deepClone(rawHar);
-  const secretToPlaceholder = new Map();
-  const typeCounters = {};
+  const raw = readHar(harInput);
+  const policy = compilePolicy(options);
+  const sanitizedHar = JSON.parse(JSON.stringify(raw));
+  const secrets = new Map();
+  const counters = new Map();
   const findings = [];
+  const processed = new WeakMap();
+  let sweep;
+  let entryIndex;
 
-  function getPlaceholder(type, rawSecret) {
-    const key = String(rawSecret);
-    if (secretToPlaceholder.has(key)) {
-      return secretToPlaceholder.get(key);
+  function protect(type, value, location) {
+    if (!value || PLACEHOLDER_RE.test(value.trim())) return value;
+    const aliases = [];
+    findEncodedMatches(value, (decoded) => aliases.push(decoded));
+    let placeholder = aliases.map((alias) => secrets.get(alias)).find(Boolean);
+    if (placeholder === undefined) {
+      const count = (counters.get(type) ?? 0) + 1;
+      counters.set(type, count);
+      placeholder = '<REDACTED_' + type + '_' + count + '>';
     }
-    typeCounters[type] = (typeCounters[type] || 0) + 1;
-    const ph = `<REDACTED_${type}_${typeCounters[type]}>`;
-    secretToPlaceholder.set(key, ph);
-    return ph;
+    for (const alias of aliases) secrets.set(alias, placeholder);
+    findings.push({ type, location, entryIndex, maskedPreview: '***', placeholder });
+    return placeholder;
   }
 
-  function recordFinding(type, location, entryIndex, rawSecret, placeholder) {
-    findings.push({
-      type,
-      location,
-      entryIndex,
-      maskedPreview: maskPreview(rawSecret),
-      placeholder,
+  function keyRule(name, surface) {
+    if (PLACEHOLDER_RE.test(name)) return null;
+    const key = normalizeKey(name);
+    if (policy.deny.has(name.toLowerCase())) return fieldType(key, surface);
+    if (policy.allow.has(name.toLowerCase())) return false;
+    if (isSensitiveKey(key) || (surface === 'header' && SENSITIVE_HEADERS.has(name.toLowerCase()))) {
+      return fieldType(key, surface);
+    }
+    return null;
+  }
+
+  function inline(value, location) {
+    let output = value;
+    const placeholders = new RegExp('(' + PLACEHOLDER_SOURCE + ')', 'g');
+    for (const { type, re, group, accept } of policy.patterns) {
+      output = output.split(placeholders).map((chunk, index) => index % 2 ? chunk : chunk.replace(re, (full, capture) => {
+        const secret = group ? capture : full;
+        if (!secret || (accept && !accept(secret))) return full;
+        const replacement = protect(type, secret, location);
+        return group ? full.slice(0, full.length - secret.length) + replacement : replacement;
+      })).join('');
+    }
+    return output;
+  }
+
+  function inspect(value, location, { rule = null, entropy = true, url = true } = {}) {
+    if (typeof value !== 'string') return rule && value != null ? protect(rule, String(value), location) : value;
+    if (!value.trim() || PLACEHOLDER_RE.test(value.trim())) return value;
+    if (sweep) return sweep(value);
+    if (rule) {
+      const trimmed = value.trim();
+      const bearer = /^(Bearer\s+)(\S+)$/i.exec(trimmed);
+      if (bearer) {
+        const token = bearer[2];
+        const redacted = inline(token, location);
+        return bearer[1] + (PLACEHOLDER_RE.test(redacted) ? redacted : protect(rule, token, location));
+      }
+      const redacted = inline(trimmed, location);
+      return PLACEHOLDER_RE.test(redacted) ? redacted : protect(rule, trimmed, location);
+    }
+    if (url && (URL_SCHEME_RE.test(value) || /^(?:\/|\.\.?\/|\?)[^\s]*[?#=]/.test(value))) {
+      return redactUrl(value, location);
+    }
+    let output = value;
+    findEncodedMatches(value, (decoded, starts) => {
+      const trimmed = decoded.trim();
+      if (output !== value || PLACEHOLDER_RE.test(trimmed)) return;
+      const redacted = inline(decoded, location);
+      if (redacted !== decoded) {
+        // The sweep replaces encoded matches in place, preserving the surrounding encoding.
+        if (!starts) output = redacted;
+      } else if (rule !== false && entropy && policy.entropy && isOpaqueSecret(trimmed, policy.threshold)) {
+        output = protect('ENTROPY', trimmed, location);
+      }
     });
+    return output;
   }
 
-  function redactInlineString(str, location, entryIndex) {
-    if (typeof str !== 'string' || !str) return str;
-    let out = str;
+  function redactUrl(url, location) {
+    const parts = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/i.exec(url);
+    if (!parts) return inspect(url, location, { entropy: false, url: false });
+    let [, prefix = '', pathname, query = '', fragment = ''] = parts;
+    if (prefix) {
+      const slash = pathname.indexOf('/');
+      const authority = slash < 0 ? pathname : pathname.slice(0, slash);
+      pathname = slash < 0 ? '' : pathname.slice(slash);
+      const at = authority.lastIndexOf('@');
+      let userinfo = '';
+      if (at >= 0) {
+        userinfo = authority.slice(0, at).split(':').map((part) => {
+          const value = decodeComponent(part);
+          const updated = inspect(value, location + '.userinfo', { rule: 'PASSWORD' });
+          return value === updated ? part : encodeURIComponent(updated);
+        }).join(':') + '@';
+      }
+      const host = inspect(authority.slice(at + 1), location + '.host', { entropy: false, url: false });
+      prefix += userinfo + host;
+    }
+    pathname = pathname.split('/').map((part) => inspect(part, location + '.path', { entropy: false, url: false })).join('/');
+    const params = (text) => redactParams(text, (value, key, isValue) => inspect(value, location + '?' + key, {
+      rule: isValue ? keyRule(key, 'query') : null, entropy: isValue,
+    }));
+    if (query) query = '?' + params(query.slice(1));
+    if (fragment) fragment = '#' + (fragment.includes('=') ? params(fragment.slice(1))
+      : inspect(fragment.slice(1), location + '.fragment', { entropy: false, url: false }));
+    return prefix + pathname + query + fragment;
+  }
 
-    for (const pat of INLINE_PATTERNS) {
-      pat.re.lastIndex = 0;
-      out = out.replace(pat.re, (fullMatch, g1) => {
-        const target = pat.group ? g1 : fullMatch;
-        if (!target || isAlreadyPlaceholder(target) || target.startsWith('<REDACTED_')) {
-          return fullMatch;
+  function safeBoundary(boundary) {
+    if (!sweep) return boundary;
+    return sweep(boundary).replace(/(?:<|%3c)(REDACTED_[A-Z0-9_]+)(?:>|%3e)/gi, '$1');
+  }
+
+  function redactMime(mime, location) {
+    const match = /^multipart\/form-data\b/i.test(mime) && multipartBoundary(mime);
+    if (!match) return inspect(mime, location, { entropy: false });
+    const [parameter, prefix, quoted, bare] = match;
+    const boundary = quoted ?? bare;
+    if (!sweep) inspect(boundary, location + '.boundary', { entropy: false, url: false });
+    const next = safeBoundary(boundary);
+    const suffix = mime.slice(match.index + parameter.length);
+    return inspect(mime.slice(0, match.index), location, { entropy: false }) + prefix
+      + (quoted ? '"' + next + '"' : next) + inspect(suffix, location, { entropy: false });
+  }
+
+  function redactBody(text, mime, location, inherited = null) {
+    if (!text || PLACEHOLDER_RE.test(text.trim())) return text;
+    if (inherited) return inspect(text, location, { rule: inherited });
+    const mediaType = mime.split(';')[0].trim().toLowerCase();
+    const isJson = /\/(?:json|[\w.-]+\+json)$/.test(mediaType);
+    if (isJson || /^[\s\uFEFF]*[[{]/.test(text)) {
+      const parsed = parseJsonBody(text);
+      if (parsed) {
+        const rewritten = rewriteJson(parsed.value, (value, name, path, parentRule) => {
+          const ownRule = name ? keyRule(name, 'body') : null;
+          const rule = parentRule || (ownRule ?? parentRule ?? inherited);
+          const result = value && typeof value === 'object' ? value : inspect(value, location + path, { rule });
+          return { value: result, rule };
+        }, sweep ?? ((key) => inline(key, location)));
+        return JSON.stringify(rewritten);
+      }
+      if (isJson && !sweep) return protect('BODY', text, location);
+    }
+    if (mediaType === 'multipart/form-data') {
+      return multipartBody(text, mime, (value, name, contentType, headers, separator) => {
+        if (!headers) return inspect(value, location, { entropy: false });
+        const partLocation = location + '.' + name;
+        const safeHeaders = headers.replace(/^([!#$%&'*+.^_`|~\w-]+):([\t ]*)([^\r\n]*)/gm,
+          (line, header, whitespace, value) => {
+            const location = partLocation + '.' + header;
+            const rule = keyRule(header, 'header');
+            const result = header.toLowerCase() === 'content-type' && !rule
+              ? redactMime(value, location) : inspect(value, location, { rule, entropy: false });
+            return header + ':' + whitespace + result;
+          });
+        return safeHeaders + separator + redactBody(value, contentType, partLocation, keyRule(name, 'body'));
+      }, () => sweep ? sweep(text) : protect('BODY', text, location), safeBoundary);
+    }
+    if (mediaType === 'application/x-www-form-urlencoded' || (!mediaType && /^[^=\s&]+=[^&]*(?:&[^=\s&]+=[^&]*)*$/.test(text))) {
+      return redactParams(text, (value, key, isValue) => inspect(value, location + '.' + key, {
+        rule: isValue ? keyRule(key, 'body') : null, entropy: isValue,
+      }));
+    }
+    return inspect(text, location, { rule: inherited });
+  }
+
+  function process(object, key, transform) {
+    if (typeof object[key] !== 'string') return;
+    object[key] = transform(object[key]);
+    const fields = processed.get(object) ?? new Map();
+    fields.set(key, transform);
+    processed.set(object, fields);
+  }
+
+  function processMessage(message, prefix) {
+    if (!message) return;
+    const mimeHeader = (message.headers ?? []).find((header) => header.name.toLowerCase() === 'content-type')?.value;
+    process(message, 'url', (value) => redactUrl(value, prefix + '.url'));
+    process(message, 'redirectURL', (value) => redactUrl(value, prefix + '.redirectURL'));
+    for (const header of message.headers ?? []) {
+      const name = header.name;
+      const lower = name.toLowerCase();
+      const location = prefix + '.headers.' + name;
+      process(header, 'value', (value) => {
+        if (lower === 'cookie' || lower === 'set-cookie') {
+          if (keyRule(name, 'header') === false) return inspect(value, location, { rule: false });
+          return cookieHeader(value, lower === 'set-cookie', (text, key, forced) => {
+            const decoded = forced ? decodeComponent(text) : text;
+            return inspect(decoded, location + '[' + key + ']', { rule: forced ?? keyRule(key, 'cookie') });
+          });
         }
-        const ph = getPlaceholder(pat.type, target);
-        recordFinding(pat.type, location, entryIndex, target, ph);
-        return pat.group ? fullMatch.replace(target, ph) : ph;
+        if (['location', 'content-location', 'referer', 'origin'].includes(lower) && !policy.deny.has(lower)) {
+          return redactUrl(value, location);
+        }
+        const rule = keyRule(name, 'header');
+        return lower === 'content-type' && !rule ? redactMime(value, location) : inspect(value, location, { rule });
       });
     }
-
-    if (includeEmails) {
-      EMAIL_RE.lastIndex = 0;
-      out = out.replace(EMAIL_RE, (m) => {
-        if (m.startsWith('<REDACTED_')) return m;
-        const ph = getPlaceholder('EMAIL', m);
-        recordFinding('EMAIL', location, entryIndex, m, ph);
-        return ph;
+    for (const cookie of message.cookies ?? []) {
+      const location = prefix + '.cookies.' + (cookie.name ?? 'unnamed');
+      process(cookie, 'value', (value) => inspect(decodeComponent(value), location, { rule: 'COOKIE' }));
+      for (const key of ['path', 'domain', 'expires']) {
+        process(cookie, key, (value) => inspect(value, location + '.' + key));
+      }
+    }
+    const body = message.postData ?? message.content;
+    for (const [list, surface, label] of [
+      [message.queryString, 'query', 'queryString'], [body?.params, 'body', 'postData.params'],
+    ]) {
+      for (const param of list ?? []) {
+        const name = param.name ?? '';
+        const location = prefix + '.' + label + '.' + name;
+        process(param, 'value', (value) => inspect(value, location, { rule: keyRule(name, surface) }));
+        process(param, 'fileName', (value) => inspect(value, location + '.fileName'));
+      }
+    }
+    if (body) {
+      const location = prefix + (message.postData ? '.postData.text' : '.content.text');
+      const mime = !body.mimeType || (/^multipart\/form-data\s*$/i.test(body.mimeType) && mimeHeader)
+        ? mimeHeader ?? '' : body.mimeType;
+      process(body, 'mimeType', (value) => redactMime(value, location + '.mimeType'));
+      process(body, 'text', (value) => {
+        if (body.encoding !== 'base64' || !value) return redactBody(value, mime, location);
+        const decoded = decodeBase64Text(value);
+        if (decoded !== null) return encodeBase64Text(redactBody(decoded, mime, location));
+        delete body.encoding;
+        return sweep ? sweep(value) : protect('BODY', value, location);
       });
     }
-
-    if (includeIpv4) {
-      IPV4_RE.lastIndex = 0;
-      out = out.replace(IPV4_RE, (m) => {
-        if (m === '127.0.0.1' || m === '0.0.0.0') return m;
-        const ph = getPlaceholder('IPV4', m);
-        recordFinding('IPV4', location, entryIndex, m, ph);
-        return ph;
-      });
-    }
-
-    return out;
   }
 
-  function redactCookieHeaderValue(cookieVal, location, entryIndex, isSetCookie = false) {
-    if (typeof cookieVal !== 'string' || !cookieVal) return cookieVal;
-    const parts = cookieVal.split(';');
-    const cookieAttrs = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly', 'priority', 'partitioned']);
-    const redactedParts = parts.map((part, idx) => {
-      const trimmed = part.trim();
-      if (!trimmed) return part;
-      const eqIdx = trimmed.indexOf('=');
-      if (eqIdx === -1) return part;
-      const name = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim();
-      if (!val || isAlreadyPlaceholder(val)) return part;
-      if (isSetCookie && idx > 0 && cookieAttrs.has(name.toLowerCase())) {
-        return part;
-      }
-      // Check if value itself contains JWT or structured token first
-      const inlineChecked = redactInlineString(val, `${location}[${name}]`, entryIndex);
-      if (inlineChecked !== val) {
-        return part.replace(val, inlineChecked);
-      }
-      const ph = getPlaceholder('COOKIE', val);
-      recordFinding('COOKIE', `${location}[${name}]`, entryIndex, val, ph);
-      return part.replace(val, ph);
-    });
-    return redactedParts.join(';');
+  for (const [index, entry] of sanitizedHar.log.entries.entries()) {
+    entryIndex = index;
+    processMessage(entry.request, 'request');
+    processMessage(entry.response, 'response');
   }
-
-  function redactJsonNode(node, location, entryIndex) {
-    if (node === null || node === undefined) return node;
-    if (typeof node === 'string') {
-      return redactInlineString(node, location, entryIndex);
-    }
-    if (Array.isArray(node)) {
-      return node.map((item, i) => redactJsonNode(item, `${location}[${i}]`, entryIndex));
-    }
-    if (typeof node === 'object') {
-      const out = {};
-      for (const [k, v] of Object.entries(node)) {
-        const childLoc = `${location}.${k}`;
-        if (isSensitiveKeyName(k) && typeof v === 'string' && v.trim() && !isAlreadyPlaceholder(v)) {
-          const inlineChecked = redactInlineString(v, childLoc, entryIndex);
-          if (inlineChecked !== v && inlineChecked.includes('<REDACTED_')) {
-            out[k] = inlineChecked;
-          } else {
-            const phType = k.toLowerCase().includes('password') ? 'PASSWORD'
-              : k.toLowerCase().includes('api') ? 'API_KEY'
-                : 'SECRET';
-            const ph = getPlaceholder(phType, v);
-            recordFinding(phType, childLoc, entryIndex, v, ph);
-            out[k] = ph;
-          }
-        } else {
-          out[k] = redactJsonNode(v, childLoc, entryIndex);
-        }
-      }
-      return out;
-    }
-    return node;
-  }
-
-  function redactBodyString(text, mimeType, location, entryIndex) {
-    if (typeof text !== 'string' || !text) return text;
-    const trimmed = text.trim();
-    if ((mimeType || '').includes('json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        const parsed = JSON.parse(text);
-        const redacted = redactJsonNode(parsed, location, entryIndex);
-        return JSON.stringify(redacted);
-      } catch {
-        // Fall through to form/inline redaction
-      }
-    }
-    if ((mimeType || '').includes('x-www-form-urlencoded') || (/^[^=\s]+=[^&]*(&[^=\s]+=[^&]*)*$/.test(trimmed))) {
-      const params = new URLSearchParams(text);
-      let mutated = false;
-      for (const [k, v] of Array.from(params.entries())) {
-        if (!v || isAlreadyPlaceholder(v)) continue;
-        if (isSensitiveKeyName(k)) {
-          const inlineChecked = redactInlineString(v, `${location}.${k}`, entryIndex);
-          if (inlineChecked !== v) {
-            params.set(k, inlineChecked);
-          } else {
-            const ph = getPlaceholder('SECRET', v);
-            recordFinding('SECRET', `${location}.${k}`, entryIndex, v, ph);
-            params.set(k, ph);
-          }
-          mutated = true;
-        } else {
-          const inlineChecked = redactInlineString(v, `${location}.${k}`, entryIndex);
-          if (inlineChecked !== v) {
-            params.set(k, inlineChecked);
-            mutated = true;
-          }
-        }
-      }
-      return mutated ? params.toString() : redactInlineString(text, location, entryIndex);
-    }
-    return redactInlineString(text, location, entryIndex);
-  }
-
-  function redactUrlString(rawUrl, location, entryIndex) {
-    if (typeof rawUrl !== 'string' || !rawUrl) return rawUrl;
-    try {
-      const u = new URL(rawUrl);
-      let mutated = false;
-      if (u.password) {
-        const ph = getPlaceholder('PASSWORD', u.password);
-        recordFinding('PASSWORD', `${location}.userinfo`, entryIndex, u.password, ph);
-        u.password = ph;
-        mutated = true;
-      }
-      for (const [k, v] of Array.from(u.searchParams.entries())) {
-        if (!v || isAlreadyPlaceholder(v)) continue;
-        if (isSensitiveKeyName(k)) {
-          const inlineChecked = redactInlineString(v, `${location}?${k}`, entryIndex);
-          if (inlineChecked !== v) {
-            u.searchParams.set(k, inlineChecked);
-          } else {
-            const ph = getPlaceholder('QUERY_SECRET', v);
-            recordFinding('QUERY_SECRET', `${location}?${k}`, entryIndex, v, ph);
-            u.searchParams.set(k, ph);
-          }
-          mutated = true;
-        } else {
-          const inlineChecked = redactInlineString(v, `${location}?${k}`, entryIndex);
-          if (inlineChecked !== v) {
-            u.searchParams.set(k, inlineChecked);
-            mutated = true;
-          }
-        }
-      }
-      const rebuilt = mutated ? decodeURIComponent(u.toString()) : rawUrl;
-      return redactInlineString(rebuilt, location, entryIndex);
-    } catch {
-      return redactInlineString(rawUrl, location, entryIndex);
-    }
-  }
-
-  function redactHeaderArray(headers, prefix, entryIndex) {
-    if (!Array.isArray(headers)) return;
-    for (const h of headers) {
-      if (!h || typeof h.name !== 'string' || typeof h.value !== 'string') continue;
-      const lower = h.name.toLowerCase();
-      const loc = `${prefix}.headers.${h.name}`;
-      if (!h.value.trim() || isAlreadyPlaceholder(h.value)) continue;
-
-      if (lower === 'cookie') {
-        h.value = redactCookieHeaderValue(h.value, loc, entryIndex, false);
-        continue;
-      }
-      if (lower === 'set-cookie') {
-        h.value = redactCookieHeaderValue(h.value, loc, entryIndex, true);
-        continue;
-      }
-      if (SENSITIVE_HEADERS.has(lower)) {
-        const inlineChecked = redactInlineString(h.value, loc, entryIndex);
-        if (inlineChecked !== h.value && inlineChecked.includes('<REDACTED_')) {
-          h.value = inlineChecked;
-        } else {
-          const phType = lower.includes('csrf') || lower.includes('xsrf')
-            ? 'CSRF_TOKEN'
-            : lower.includes('api-key') || lower.includes('apikey')
-              ? 'API_KEY'
-              : 'AUTH_HEADER';
-          const ph = getPlaceholder(phType, h.value);
-          recordFinding(phType, loc, entryIndex, h.value, ph);
-          h.value = ph;
-        }
-        continue;
-      }
-      h.value = redactInlineString(h.value, loc, entryIndex);
-    }
-  }
-
-  function redactCookieArray(cookies, prefix, entryIndex) {
-    if (!Array.isArray(cookies)) return;
-    for (const c of cookies) {
-      if (!c || typeof c.value !== 'string' || !c.value.trim() || isAlreadyPlaceholder(c.value)) continue;
-      const loc = `${prefix}.cookies.${c.name || 'unnamed'}`;
-      const inlineChecked = redactInlineString(c.value, loc, entryIndex);
-      if (inlineChecked !== c.value) {
-        c.value = inlineChecked;
-      } else {
-        const ph = getPlaceholder('COOKIE', c.value);
-        recordFinding('COOKIE', loc, entryIndex, c.value, ph);
-        c.value = ph;
-      }
-    }
-  }
-
-  sanitizedHar.log.entries.forEach((entry, entryIndex) => {
-    const req = entry.request;
-    const res = entry.response;
-
-    if (req) {
-      if (typeof req.url === 'string') {
-        req.url = redactUrlString(req.url, 'request.url', entryIndex);
-      }
-      redactHeaderArray(req.headers, 'request', entryIndex);
-      redactCookieArray(req.cookies, 'request', entryIndex);
-
-      if (Array.isArray(req.queryString)) {
-        for (const q of req.queryString) {
-          if (!q || typeof q.value !== 'string' || !q.value.trim() || isAlreadyPlaceholder(q.value)) continue;
-          const loc = `request.queryString.${q.name}`;
-          if (isSensitiveKeyName(q.name)) {
-            const inlineChecked = redactInlineString(q.value, loc, entryIndex);
-            if (inlineChecked !== q.value) {
-              q.value = inlineChecked;
-            } else {
-              const ph = getPlaceholder('QUERY_SECRET', q.value);
-              recordFinding('QUERY_SECRET', loc, entryIndex, q.value, ph);
-              q.value = ph;
-            }
-          } else {
-            q.value = redactInlineString(q.value, loc, entryIndex);
-          }
-        }
-      }
-
-      if (req.postData) {
-        if (typeof req.postData.text === 'string') {
-          req.postData.text = redactBodyString(
-            req.postData.text,
-            req.postData.mimeType || '',
-            'request.postData.text',
-            entryIndex
-          );
-        }
-        if (Array.isArray(req.postData.params)) {
-          for (const p of req.postData.params) {
-            if (!p || typeof p.value !== 'string' || !p.value.trim() || isAlreadyPlaceholder(p.value)) continue;
-            const loc = `request.postData.params.${p.name}`;
-            if (isSensitiveKeyName(p.name)) {
-              const inlineChecked = redactInlineString(p.value, loc, entryIndex);
-              if (inlineChecked !== p.value) {
-                p.value = inlineChecked;
-              } else {
-                const ph = getPlaceholder('SECRET', p.value);
-                recordFinding('SECRET', loc, entryIndex, p.value, ph);
-                p.value = ph;
-              }
-            } else {
-              p.value = redactInlineString(p.value, loc, entryIndex);
-            }
-          }
-        }
-      }
-    }
-
-    if (res) {
-      redactHeaderArray(res.headers, 'response', entryIndex);
-      redactCookieArray(res.cookies, 'response', entryIndex);
-      if (typeof res.redirectURL === 'string' && res.redirectURL) {
-        res.redirectURL = redactUrlString(res.redirectURL, 'response.redirectURL', entryIndex);
-      }
-      if (res.content && typeof res.content.text === 'string') {
-        res.content.text = redactBodyString(
-          res.content.text,
-          res.content.mimeType || '',
-          'response.content.text',
-          entryIndex
-        );
-      }
-    }
+  rewriteJson(sanitizedHar, (value, name, path, inherited, container, key) => {
+    if (processed.get(container)?.has(key)) return { value };
+    const entryPath = /^\.log\.entries\[(\d+)\]/.exec(path);
+    entryIndex = entryPath ? Number(entryPath[1]) : null;
+    const ownRule = name ? keyRule(name, 'metadata') : null;
+    const rule = inherited || (ownRule ?? inherited);
+    return { value: value && typeof value === 'object' ? value : inspect(value, path, { rule, entropy: false }), rule };
   });
 
-  // Final second-pass sweep: replace any residual occurrences of already-discovered raw secrets
-  // anywhere in the serialized HAR (e.g. URL-encoded or embedded in free text).
-  if (secretToPlaceholder.size > 0) {
-    let serialized = JSON.stringify(sanitizedHar);
-    const orderedSecrets = Array.from(secretToPlaceholder.entries())
-      .filter(([raw]) => raw.length >= 6)
-      .sort((a, b) => b[0].length - a[0].length);
-    for (const [rawSecret, ph] of orderedSecrets) {
-      if (serialized.includes(rawSecret)) {
-        serialized = serialized.split(rawSecret).join(ph);
-      }
-      const enc = encodeURIComponent(rawSecret);
-      if (enc !== rawSecret && serialized.includes(enc)) {
-        serialized = serialized.split(enc).join(ph);
-      }
-    }
-    const swept = JSON.parse(serialized);
-    sanitizedHar.log = swept.log;
-  }
-
+  // Sweep all HAR string values, including vendor metadata and decoded copies.
+  // Structured fields use the same readers so JSON escapes and URL separators stay intact.
+  sweep = makeSecretSweep(secrets);
+  rewriteJson(sanitizedHar, (value, name, path, inherited, container, key) => {
+    const transform = processed.get(container)?.get(key);
+    return { value: transform ? transform(value) : sweep(value) };
+  });
   const byType = {};
-  for (const f of findings) {
-    byType[f.type] = (byType[f.type] || 0) + 1;
+  for (const finding of findings) {
+    finding.location = sweep(finding.location);
+    byType[finding.type] = (byType[finding.type] ?? 0) + 1;
   }
 
   return {
@@ -640,7 +893,7 @@ export function scanAndRedactHar(harInput, options = {}) {
     stats: {
       totalEntries: sanitizedHar.log.entries.length,
       totalFindings: findings.length,
-      uniqueSecrets: secretToPlaceholder.size,
+      uniqueSecrets: new Set(secrets.values()).size,
       byType,
     },
   };

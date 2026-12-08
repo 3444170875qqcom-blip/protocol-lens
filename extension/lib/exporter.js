@@ -4,7 +4,7 @@
  * TypeScript Client, and zero-dep standalone node:http Mock Server.
  */
 
-import { parseHar, scanAndRedactHar } from './har_parser.js';
+import { parseHar, scanAndRedactHar, UUID_RE } from './har_parser.js';
 import { parseOpenApi } from './spec_parser.js';
 
 const SKIP_REQUEST_HEADERS = new Set([
@@ -77,6 +77,248 @@ export function exportSanitizedHar(parsedOrRaw, options = {}) {
   const harObj = parsedOrRaw?.rawHar || parsedOrRaw;
   const { sanitizedHar } = scanAndRedactHar(harObj, options);
   return JSON.stringify(sanitizedHar, null, 2);
+}
+
+const OPENAPI_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
+const OPENAPI_HEADER_EXCLUSIONS = new Set(['accept', 'authorization', 'content-type', 'cookie', 'set-cookie']);
+const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~\w-]+$/;
+const JSON_MIME_RE = /^[\w.-]+\/(?:json|[\w.-]+\+json)$/i;
+
+function capturedUrl(entry) {
+  if (!/^(https?:\/\/|\/(?!\/))/i.test(entry.url)) return null;
+  try {
+    const url = new URL(entry.url, 'http://relative.invalid');
+    return { pathname: url.pathname, search: url.search, query: url.searchParams,
+      origin: entry.url.startsWith('/') ? null : url.origin };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    // A sanitized host can be a placeholder. Its relative path is still usable.
+    const match = /^https?:\/\/([^/?#]*)([^#]*)/i.exec(entry.url);
+    if (!match || !/(?:<|%3c)REDACTED_/i.test(match[1])) return null;
+    const relative = match[2].startsWith('/') ? match[2] : '/' + match[2];
+    const url = new URL('http://relative.invalid' + relative);
+    return { pathname: url.pathname, search: url.search, query: url.searchParams, origin: null };
+  }
+}
+
+function templatePath(pathname) {
+  const parameters = [];
+  const counts = { id: 0, uuid: 0 };
+  const segments = pathname.split('/').map((segment) => {
+    let value;
+    try {
+      value = decodeURIComponent(segment);
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+      value = segment;
+    }
+    const kind = /^\d+$/.test(value) ? 'id' : UUID_RE.test(value) ? 'uuid' : null;
+    if (!kind) return segment.replaceAll('{', '%7B').replaceAll('}', '%7D');
+    const count = ++counts[kind];
+    const name = count === 1 ? kind : kind + count;
+    parameters.push({ name, kind });
+    return '{' + name + '}';
+  });
+  return { path: segments.join('/'), shape: segments.map((segment) => segment.startsWith('{') ? '{}' : segment).join('/'), parameters };
+}
+
+function jsonType(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return Number.isInteger(value) ? 'integer' : typeof value;
+}
+
+function groupBy(values, keyFor) {
+  const groups = new Map();
+  for (const value of values) {
+    const key = keyFor(value);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(value);
+  }
+  return groups;
+}
+
+function inferJsonSchema(examples) {
+  const hasFraction = examples.some((value) => typeof value === 'number' && !Number.isInteger(value));
+  const schemas = Array.from(groupBy(examples, (value) => hasFraction && typeof value === 'number' ? 'number' : jsonType(value)),
+    ([type, values]) => {
+      if (type === 'array') return { type, items: inferJsonSchema(values.flat()) };
+      if (type !== 'object') return { type };
+      const fields = groupBy(values.flatMap((value) => Object.entries(value)), ([name]) => name);
+      const properties = Object.fromEntries(Array.from(fields, ([name, occurrences]) => [
+        name, inferJsonSchema(occurrences.map(([, value]) => value)),
+      ]));
+      const required = Array.from(fields).filter(([, occurrences]) => occurrences.length === values.length).map(([name]) => name);
+      return required.length ? { type, properties, required } : { type, properties };
+    });
+  if (schemas.length > 1) return { anyOf: schemas };
+  return schemas[0] ?? {};
+}
+
+function queryValue(value) {
+  if (value === 'true' || value === 'false') return value === 'true';
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) {
+    const number = Number(value);
+    if (Number.isFinite(number) && (!Number.isInteger(number) || Number.isSafeInteger(number))) return number;
+  }
+  return value;
+}
+
+function collectParameters(observations, where) {
+  const occurrences = new Map();
+  for (const { entry, url } of observations) {
+    let values;
+    if (where === 'query') {
+      const fromUrl = Array.from(url.query);
+      const names = new Set(url.query.keys());
+      values = [...fromUrl, ...entry.queryParams.filter(({ name }) => !names.has(name)).map(({ name, value }) => [name, value])];
+    } else {
+      values = filterReplayHeaders(entry.headers)
+        .filter(({ name }) => HEADER_NAME_RE.test(name) && !OPENAPI_HEADER_EXCLUSIONS.has(name.toLowerCase()))
+        .map(({ name, value }) => [name.toLowerCase(), value]);
+    }
+    const strings = values.filter(([name, value]) => typeof name === 'string' && name && typeof value === 'string');
+    for (const [name, group] of groupBy(strings, ([name]) => name)) {
+      if (!occurrences.has(name)) occurrences.set(name, []);
+      occurrences.get(name).push(group.map(([, value]) => where === 'query' ? queryValue(value) : value));
+    }
+  }
+  return Array.from(occurrences, ([name, samples]) => {
+    const items = inferJsonSchema(samples.flat());
+    const schema = samples.some((values) => values.length > 1) ? { type: 'array', items } : items;
+    return { name, in: where, required: samples.length === observations.length, schema };
+  });
+}
+
+function collectJsonContent(observations, request) {
+  const examples = [];
+  for (const { entry } of observations) {
+    const text = request ? entry.requestBody : entry.responseBody;
+    if (!text) continue;
+    const headers = request ? entry.headerMap : entry.responseHeaderMap;
+    const mime = request ? entry.requestMimeType : entry.mimeType;
+    const header = headers['content-type'];
+    const mediaType = (mime || (Array.isArray(header) ? header[0] : header) || '').split(';')[0].trim().toLowerCase();
+    if (!JSON_MIME_RE.test(mediaType) && !/^\s*[[{]/.test(text)) continue;
+    try {
+      examples.push({ mediaType: JSON_MIME_RE.test(mediaType) ? mediaType : 'application/json', value: JSON.parse(text) });
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      // A redacted or invalid captured body has no JSON example to infer from.
+    }
+  }
+  return {
+    count: examples.length,
+    content: Object.fromEntries(Array.from(groupBy(examples, ({ mediaType }) => mediaType),
+      ([mediaType, group]) => [mediaType, { schema: inferJsonSchema(group.map(({ value }) => value)) }])),
+  };
+}
+
+function observedStatus({ entry }) {
+  return Number.isInteger(entry.status) && entry.status >= 100 && entry.status <= 599 ? String(entry.status) : 'default';
+}
+
+/** Infer an OpenAPI contract from a sanitized capture without embedding body examples. */
+export function inferOpenApiFromHar(sanitizedHar, { title = 'Captured API', version = '1.0.0' } = {}) {
+  const paths = {};
+  const servers = new Set();
+  const routes = new Map();
+  for (const entry of normalizeEntries(sanitizedHar)) {
+    const url = capturedUrl(entry);
+    const method = entry.method.toLowerCase();
+    if (!url || !OPENAPI_METHODS.has(method)) continue;
+    const template = templatePath(url.pathname);
+    if (url.origin) servers.add(url.origin);
+    if (!routes.has(template.shape)) routes.set(template.shape, {
+      path: template.path, parameters: template.parameters.map(({ name }) => ({ name, kinds: new Set() })), methods: new Map(),
+    });
+    const route = routes.get(template.shape);
+    template.parameters.forEach(({ kind }, index) => route.parameters[index].kinds.add(kind));
+    if (!route.methods.has(method)) route.methods.set(method, []);
+    route.methods.get(method).push({ entry, url });
+  }
+  for (const { path, parameters, methods } of routes.values()) {
+    const item = {};
+    if (parameters.length) item.parameters = parameters.map(({ name, kinds }) => {
+      const schemas = Array.from(kinds, (kind) => kind === 'id' ? { type: 'integer' } : { type: 'string', format: 'uuid' });
+      return { name, in: 'path', required: true, schema: schemas.length === 1 ? schemas[0] : { anyOf: schemas } };
+    });
+    for (const [method, observations] of methods) {
+      const parameters = [...collectParameters(observations, 'query'), ...collectParameters(observations, 'header')];
+      const requestBody = collectJsonContent(observations, true);
+      const responses = Object.fromEntries(Array.from(groupBy(observations, observedStatus), ([status, samples]) => {
+        const response = { description: status === 'default' ? 'Captured response without an HTTP status' : 'HTTP ' + status };
+        const { count, content } = collectJsonContent(samples, false);
+        if (count) response.content = content;
+        return [status, response];
+      }));
+      item[method] = { responses };
+      if (parameters.length) item[method].parameters = parameters;
+      if (requestBody.count) item[method].requestBody = {
+        required: requestBody.count === observations.length, content: requestBody.content,
+      };
+    }
+    paths[path] = item;
+  }
+  const spec = { openapi: '3.1.0', info: { title, version }, paths };
+  if (servers.size) spec.servers = Array.from(servers, (url) => ({ url }));
+  return spec;
+}
+
+const K6_HOP_HEADERS = new Set(['proxy-authorization', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+/** Generate an opt-in k6 replay script from sanitized requests. */
+export function exportK6(sanitizedHar) {
+  const lines = [
+    "import http from 'k6/http';",
+    "import { check, sleep } from 'k6';",
+    '',
+    '// Set BASE_URL to the target origin. API_TOKEN can supply a captured bearer or API key header.',
+    "const baseUrl = (__ENV.BASE_URL || '').replace(/\\/+$/, '');",
+    "if (!/^https?:\\/\\/[^/?#@\\s]+(?:\\/[^?#\\s]*)?$/i.test(baseUrl)) throw new Error('Set BASE_URL to an HTTP(S) target');",
+    'const apiToken = __ENV.API_TOKEN;',
+    '',
+    'export const options = { maxRedirects: 0 };',
+    '',
+    'export default function () {',
+  ];
+  for (const entry of normalizeEntries(sanitizedHar)) {
+    const url = capturedUrl(entry);
+    if (!url || !HEADER_NAME_RE.test(entry.method)) continue;
+    const headers = new Map();
+    for (const { name, value } of filterReplayHeaders(entry.headers)) {
+      const lower = name.toLowerCase();
+      if (!HEADER_NAME_RE.test(name) || typeof value !== 'string' || /[\r\n]/.test(value) || K6_HOP_HEADERS.has(lower)) continue;
+      headers.set(lower, headers.has(lower) ? headers.get(lower) + (lower === 'cookie' ? '; ' : ', ') + value : value);
+    }
+    let body = entry.requestBody;
+    if (body === null && /^application\/x-www-form-urlencoded\b/i.test(entry.requestMimeType) && entry.requestParams.length) {
+      body = new URLSearchParams(entry.requestParams.map(({ name, value }) => [name, value])).toString();
+    }
+    if (body !== null && entry.requestMimeType && !headers.has('content-type')) {
+      headers.set('content-type', entry.requestMimeType);
+    }
+    const pathname = url.pathname + url.search;
+    const status = observedStatus({ entry });
+    lines.push('  {', '    const headers = Object.fromEntries(' + JSON.stringify(Array.from(headers)) + ');');
+    if (/^Bearer\s+<REDACTED_[A-Z0-9_]+>$/i.test(headers.get('authorization') ?? '')) {
+      lines.push("    if (apiToken) headers.authorization = 'Bearer ' + apiToken;");
+    }
+    for (const key of ['x-api-key', 'api-key', 'apikey']) {
+      if (/^<REDACTED_[A-Z0-9_]+>$/.test(headers.get(key) ?? '')) {
+        lines.push('    if (apiToken) headers[' + JSON.stringify(key) + '] = apiToken;');
+      }
+    }
+    lines.push(
+      '    const response = http.request(' + JSON.stringify(entry.method) + ', baseUrl + ' + JSON.stringify(pathname)
+        + ', ' + JSON.stringify(body) + ', { headers });',
+      '    check(response, { ' + JSON.stringify(entry.method + ' request ' + (entry.index + 1)) + ': (res) => '
+        + (status === 'default' ? 'res.status > 0' : 'res.status === ' + status) + ' });',
+      '  }',
+    );
+  }
+  lines.push('  sleep(1);', '}', '');
+  return lines.join('\n');
 }
 
 /**

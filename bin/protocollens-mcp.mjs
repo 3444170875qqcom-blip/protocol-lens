@@ -2,7 +2,7 @@
 /**
  * ProtocolLens v0.5.0 — Zero-dependency stdio JSON-RPC 2.0 MCP Server
  * Implements: initialize, notifications/initialized, tools/list, tools/call
- * Tools: sanitize_har, export_from_har, decode_jwt, decode_protobuf_hex
+ * Tools: sanitize_har, export_from_har, infer_openapi, decode_jwt, decode_protobuf_hex
  */
 import readline from 'node:readline';
 import { parseHar, scanAndRedactHar } from '../extension/lib/har_parser.js';
@@ -14,11 +14,34 @@ import {
   exportPytestHttpx,
   exportTypeScriptClient,
   exportMockServer,
+  exportK6,
+  inferOpenApiFromHar,
 } from '../extension/lib/exporter.js';
 
 const SERVER_INFO = {
   name: 'protocollens-mcp',
   version: '0.5.0',
+};
+
+const POLICY_SCHEMA = {
+  type: 'object',
+  description: 'Optional local HAR redaction policy',
+  properties: {
+    customPatterns: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { name: { type: 'string' }, regex: { type: 'string' }, flags: { type: 'string' } },
+        required: ['name', 'regex'],
+      },
+    },
+    allowKeys: { type: 'array', items: { type: 'string' } },
+    denyKeys: { type: 'array', items: { type: 'string' } },
+    entropyThreshold: { type: 'number', minimum: 0 },
+    detectEntropy: { type: 'boolean' },
+    redactEmails: { type: 'boolean' },
+    redactIps: { type: 'boolean' },
+  },
 };
 
 const TOOLS = [
@@ -31,24 +54,38 @@ const TOOLS = [
         har_json: { type: 'string', description: 'Raw HAR 1.2 JSON string' },
         include_emails: { type: 'boolean', description: 'Also redact email addresses' },
         include_ipv4: { type: 'boolean', description: 'Also redact non-loopback IPv4 addresses' },
+        policy: POLICY_SCHEMA,
       },
       required: ['har_json'],
     },
   },
   {
     name: 'export_from_har',
-    description: 'Auto-sanitize a HAR 1.2 capture and export runnable cURL, Playwright TypeScript tests, pytest+httpx tests, TypeScript fetch client, or a zero-dependency Node mock server.',
+    description: 'Auto-sanitize a HAR 1.2 capture and export sanitized HAR, cURL, Playwright, pytest, TypeScript, k6, or a Node mock server.',
     inputSchema: {
       type: 'object',
       properties: {
         har_json: { type: 'string', description: 'HAR 1.2 JSON string' },
+        policy: POLICY_SCHEMA,
         format: {
           type: 'string',
-          enum: ['sanitized_har', 'curl', 'curl_powershell', 'playwright', 'pytest', 'typescript', 'mock'],
+          enum: ['sanitized_har', 'curl', 'curl_powershell', 'playwright', 'pytest', 'typescript', 'mock', 'k6'],
           description: 'Target export format',
         },
       },
       required: ['har_json', 'format'],
+    },
+  },
+  {
+    name: 'infer_openapi',
+    description: 'Auto-sanitize a HAR 1.2 capture and infer an OpenAPI 3.1 contract from its observed operations.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        har_json: { type: 'string', description: 'HAR 1.2 JSON string' },
+        policy: POLICY_SCHEMA,
+      },
+      required: ['har_json'],
     },
   },
   {
@@ -85,6 +122,7 @@ function handleToolCall(name, args = {}) {
     const res = scanAndRedactHar(args.har_json, {
       includeEmails: Boolean(args.include_emails),
       includeIpv4: Boolean(args.include_ipv4),
+      policy: args.policy,
     });
     return {
       stats: res.stats,
@@ -92,8 +130,12 @@ function handleToolCall(name, args = {}) {
       sanitized_har_json: exportSanitizedHar(res),
     };
   }
+  if (name === 'infer_openapi') {
+    const { sanitizedHar } = scanAndRedactHar(args.har_json, { policy: args.policy });
+    return inferOpenApiFromHar(sanitizedHar);
+  }
   if (name === 'export_from_har') {
-    const scan = scanAndRedactHar(args.har_json);
+    const scan = scanAndRedactHar(args.har_json, { policy: args.policy });
     const parsed = parseHar(scan.sanitizedHar);
     const fmt = args.format;
     let code = '';
@@ -104,6 +146,7 @@ function handleToolCall(name, args = {}) {
     else if (fmt === 'pytest') code = exportPytestHttpx(parsed);
     else if (fmt === 'typescript') code = exportTypeScriptClient(parsed);
     else if (fmt === 'mock') code = exportMockServer(parsed);
+    else if (fmt === 'k6') code = exportK6(parsed);
     else throw new Error(`Unsupported format: ${fmt}`);
     return { format: fmt, findingsRedacted: scan.stats.totalFindings, output: code };
   }
