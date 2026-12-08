@@ -42,6 +42,22 @@ function test(name, fn) {
 
 console.log('ProtocolLens v0.5.0 Test Suite\n');
 
+test('landing engine matches the extension byte-for-byte and keeps checkout and legal links', () => {
+  const landing = fs.readFileSync(path.join(ROOT, 'landing', 'index.html'), 'utf8');
+  for (const productId of ['pdt_0NtZq5gIpFCj46U1qEk6e', 'pdt_0NtZr8Dj6ZmlkQDWCvmgj']) {
+    assert.ok(landing.includes(`href="https://checkout.dodopayments.com/buy/${productId}?quantity=1"`),
+      `Missing live checkout URL for ${productId}`);
+  }
+  for (const page of ['privacy.html', 'terms.html']) {
+    assert.ok(landing.includes(`href="./${page}"`), `Missing link to ${page}`);
+  }
+  for (const file of ['har_parser.js', 'spec_parser.js', 'exporter.js']) {
+    const extension = fs.readFileSync(path.join(ROOT, 'extension', 'lib', file));
+    const web = fs.readFileSync(path.join(ROOT, 'landing', 'engine', file));
+    assert.ok(web.equals(extension), `landing/engine/${file} differs from extension/lib/${file}`);
+  }
+});
+
 // 1. HAR parsing & deterministic redaction across all 3 synthetic samples
 test('checkout_webhook.har: parses cleanly and redacts 100% of synthetic secrets deterministically', () => {
   const raw = fs.readFileSync(path.join(SAMPLES, 'checkout_webhook.har'), 'utf8');

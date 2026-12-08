@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="x-dns-prefetch-control" content="off" />
+  <link rel="icon" href="data:," />
   <title>ProtocolLens v0.5 — Zero-Upload HAR Secret Sanitizer, Playwright/pytest/Mock Exporter &amp; Offline Wire Decoder</title>
   <meta name="description" content="Sanitize HAR 1.2 files locally with deterministic secret placeholders, export runnable Playwright, pytest+httpx, cURL, TypeScript clients, and zero-dep Node mock servers, plus decode JWT and Protobuf wire bytes 100% offline." />
   <style>
@@ -59,13 +62,15 @@
     .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     .dtab { background: transparent; border: 1px solid #303740; color: #9aa4af; font-family: var(--mono); font-size: 12px; padding: 5px 11px; border-radius: 2px; cursor: pointer; }
     .dtab.active { border-color: var(--gold-bright); color: var(--gold-bright); background: rgba(212, 154, 58, 0.14); }
-    .console-body { padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .console-body { padding: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
     @media (max-width: 760px) { .console-body { grid-template-columns: 1fr; } }
-    .pane-label { font-family: var(--mono); font-size: 11px; color: #9aa4af; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
-    .console textarea, .console pre {
+    .console-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .drop-zone { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 16px 0; padding: 12px; border: 1px dashed #68727d; border-radius: 3px; font-size: 13px; }
+    .drop-zone.dragging { border-color: var(--gold-bright); background: rgba(212, 154, 58, 0.14); }
+    .pane-label { font-family: var(--mono); font-size: 11px; color: #aab4bf; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .console textarea {
       width: 100%;
       min-height: 240px;
-      max-height: 300px;
       margin: 0;
       padding: 12px;
       background: #0b0d0f;
@@ -80,7 +85,10 @@
     }
     .run-btn { background: var(--gold-bright); color: #111315; border: none; font-family: var(--mono); font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 2px; cursor: pointer; }
     .run-btn:hover { filter: brightness(1.08); }
-    .pill-ok { color: var(--green); font-family: var(--mono); font-size: 11.5px; }
+    .run-btn:disabled { opacity: 0.55; cursor: default; }
+    .console-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 16px 14px; font-family: var(--mono); font-size: 11.5px; }
+    .console-status .error { color: #ffa1a1; }
+    .pill-ok { color: #a1e0b9; background: #1d3228; padding: 2px 7px; border-radius: 3px; }
 
     .cols-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 24px; }
     .feat h3 { font-size: 16px; margin: 0 0 6px; }
@@ -106,7 +114,7 @@
     <div class="wrap nav">
       <a class="logo" href="./index.html"><span class="logo-sq"></span>ProtocolLens</a>
       <nav class="nav-links">
-        <a href="#live" style="color:var(--gold);font-weight:700;">Live Offline Console</a>
+        <a href="#live" style="color:var(--gold);font-weight:700;">Live Workbench</a>
         <a href="#tools">12 Offline Tools</a>
         <a href="#cli">CLI &amp; MCP</a>
         <a href="#pricing">Pricing</a>
@@ -127,7 +135,7 @@
           Playwright tests, pytest+httpx suites, cURL, TypeScript clients, and zero-dependency Node mock servers right in your browser.
         </p>
         <div class="cta-row">
-          <a class="btn btn-dark" href="#live">Try Live Offline Console</a>
+          <a class="btn btn-dark" href="#live">Try Live Workbench</a>
           <a class="btn btn-outline" href="./tools/har-sanitizer.html">Open Full HAR Sanitizer</a>
           <span class="cta-note">v0.5.0 · Pure ESM · 0 network calls · MIT open-source core</span>
         </div>
@@ -155,31 +163,46 @@
 
     <section id="live" class="band">
       <div class="wrap">
-        <h2>Live Offline Console (Zero Network Requests)</h2>
-        <p class="sec-sub">
-          Inspect how ProtocolLens redacts synthetic credentials, decodes JWT headers/claims with security checks, or unpacks raw Protobuf wire hex right inside this page.
-        </p>
+        <h2>Live Offline Workbench</h2>
+        <p class="sec-sub">Sanitize a capture, infer its API contract, generate a k6 script, or inspect JWT and Protobuf data in your browser.</p>
 
         <div class="console">
           <div class="console-bar">
-            <div class="tabs">
-              <button class="dtab active" data-mode="har" type="button">HAR Secret Redactor</button>
-              <button class="dtab" data-mode="jwt" type="button">JWT Offline Decoder</button>
-              <button class="dtab" data-mode="proto" type="button">Protobuf Wire Hex</button>
+            <div class="tabs" role="tablist" aria-label="Workbench modes">
+              <button class="dtab active" id="tab-har" role="tab" aria-controls="livePanel" aria-selected="true" data-mode="har" type="button">HAR Sanitizer</button>
+              <button class="dtab" id="tab-openapi" role="tab" aria-controls="livePanel" aria-selected="false" tabindex="-1" data-mode="openapi" type="button">OpenAPI 3.1</button>
+              <button class="dtab" id="tab-k6" role="tab" aria-controls="livePanel" aria-selected="false" tabindex="-1" data-mode="k6" type="button">k6 Load Test</button>
+              <button class="dtab" id="tab-prompt" role="tab" aria-controls="livePanel" aria-selected="false" tabindex="-1" data-mode="prompt" type="button">Safe AI Prompt</button>
+              <button class="dtab" id="tab-jwt" role="tab" aria-controls="livePanel" aria-selected="false" tabindex="-1" data-mode="jwt" type="button">JWT Audit</button>
+              <button class="dtab" id="tab-proto" role="tab" aria-controls="livePanel" aria-selected="false" tabindex="-1" data-mode="proto" type="button">Protobuf Wire Hex</button>
             </div>
-            <div style="display:flex;gap:10px;align-items:center;">
-              <span class="pill-ok" id="liveMeta">Ready · Local JS</span>
+            <div class="console-actions">
               <button class="run-btn" id="btnRunLive" type="button">Run Locally</button>
+              <button class="dtab" id="btnCopyLive" type="button" disabled>Copy Output</button>
             </div>
           </div>
-          <div class="console-body">
-            <div>
-              <div class="pane-label"><span id="inLabel">Input HAR 1.2 JSON</span><span>Synthetic Demo Data</span></div>
-              <textarea id="liveInput" spellcheck="false"></textarea>
+          <div class="drop-zone" id="harDrop">
+            <span>Drop any .har file — 100% local, 0 bytes uploaded</span>
+            <div class="console-actions">
+              <button class="dtab" id="btnChooseHar" type="button">Choose .har File</button>
+              <input type="file" id="harFile" accept=".har" hidden />
+              <button class="dtab" id="btnDemoHar" type="button">Load Checkout / OAuth2 Demo</button>
             </div>
-            <div>
-              <div class="pane-label"><span id="outLabel">Sanitized Output</span><span id="outStats">—</span></div>
-              <pre id="liveOutput"></pre>
+          </div>
+          <div id="livePanel" role="tabpanel" aria-labelledby="tab-har">
+            <div class="console-body">
+              <div>
+                <div class="pane-label"><label id="inLabel" for="liveInput">Input HAR 1.2 JSON</label><span id="inSource"></span></div>
+                <textarea id="liveInput" spellcheck="false" autocapitalize="off" wrap="off"></textarea>
+              </div>
+              <div>
+                <div class="pane-label"><label id="outLabel" for="liveOutput">Sanitized HAR JSON</label></div>
+                <textarea id="liveOutput" spellcheck="false" wrap="off" readonly></textarea>
+              </div>
+            </div>
+            <div class="console-status" role="status">
+              <span id="liveMeta">Loading local engine…</span>
+              <span id="outStats" class="pill-ok" hidden></span>
             </div>
           </div>
         </div>
@@ -337,162 +360,286 @@ node bin/protocollens.mjs decode-proto 089601120b73656e736f725f6d61696e</pre>
     </div>
   </footer>
 
-  <script>
-    (function () {
-      const SAMPLES = {
-        har: JSON.stringify({
-          log: {
-            version: "1.2",
-            creator: { name: "ProtocolLens Demo", version: "0.5.0" },
-            entries: [{
-              request: {
-                method: "POST",
-                url: "https://api.paydemo.invalid/v1/checkout?api_key=sk_test_FAKE_DEMO_000000000000",
-                headers: [
-                  { name: "Authorization", value: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwiZXhwIjoxODk2NTUwMDAwfQ.FAKE_SIG_DEMO_001" },
-                  { name: "Cookie", value: "session_id=sess_FAKE_DEMO_998877" }
-                ],
-                postData: { mimeType: "application/json", text: "{\"amount\":1900,\"webhook_secret\":\"whsec_FAKE_DEMO_112233\"}" }
+  <script type="module">
+    import { scanAndRedactHar } from './engine/har_parser.js';
+    import { decodeJwt, decodeProtobufWire } from './engine/spec_parser.js';
+    import { exportSanitizedHar, inferOpenApiFromHar, exportK6 } from './engine/exporter.js';
+
+    const demoHar = JSON.stringify({
+      log: {
+        version: '1.2',
+        creator: { name: 'ProtocolLens Synthetic Demo', version: '0.5.0' },
+        entries: [
+          {
+            request: {
+              method: 'GET',
+              url: 'https://api.paydemo.invalid/oauth2/authorize?client_id=checkout_demo&state=state_FAKE_DEMO',
+              headers: [{ name: 'Cookie', value: 'session_id=sess_FAKE_DEMO_998877' }],
+            },
+            response: {
+              status: 302,
+              redirectURL: '/callback?code=authcode_FAKE_DEMO&state=state_FAKE_DEMO',
+            },
+          },
+          {
+            request: {
+              method: 'POST',
+              url: 'https://api.paydemo.invalid/oauth2/token',
+              postData: {
+                mimeType: 'application/x-www-form-urlencoded',
+                text: 'grant_type=authorization_code&code=authcode_FAKE_DEMO&client_secret=oauth_secret_FAKE_DEMO',
               },
-              response: {
-                status: 201,
-                headers: [{ name: "Set-Cookie", value: "session_id=sess_FAKE_DEMO_998877; Path=/; HttpOnly" }],
-                content: { mimeType: "application/json", text: "{\"id\":\"cs_01\",\"client_secret\":\"cs_FAKE_SECRET_4455\"}" }
-              }
-            }]
-          }
-        }, null, 2),
-        jwt: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.",
-        proto: "089601120b73656e736f725f6d61696e1a0c0a066465765f3031102a250000c841"
-      };
+            },
+            response: {
+              status: 200,
+              content: {
+                mimeType: 'application/json',
+                text: JSON.stringify({
+                  access_token: 'access_token_FAKE_DEMO',
+                  cursor: 'aZ7mX0eQ4vY2uD8wT6nR1kB5pL9sG3hJ',
+                }),
+              },
+            },
+          },
+          {
+            request: {
+              method: 'POST',
+              url: 'https://api.paydemo.invalid/v1/checkout?api_key=sk_test_FAKE_DEMO_000000000000',
+              headers: [
+                { name: 'Authorization', value: 'Bearer access_token_FAKE_DEMO' },
+                { name: 'Cookie', value: 'session_id=sess_FAKE_DEMO_998877' },
+              ],
+              postData: {
+                mimeType: 'application/json',
+                text: JSON.stringify({ amount: 1900, webhook_secret: 'whsec_FAKE_DEMO_112233' }),
+              },
+            },
+            response: {
+              status: 201,
+              content: {
+                mimeType: 'application/json',
+                text: JSON.stringify({ id: 'cs_01', client_secret: 'cs_secret_FAKE_DEMO_4455' }),
+              },
+            },
+          },
+        ],
+      },
+    }, null, 2);
+    const drafts = {
+      har: { value: demoHar, source: 'Synthetic Checkout / OAuth2' },
+      jwt: {
+        value: 'eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.',
+        source: 'Synthetic JWT',
+      },
+      proto: {
+        value: '089601120b73656e736f725f6d61696e1a0a0a066465765f3031102a250000c841',
+        source: 'Synthetic Protobuf',
+      },
+    };
 
-      let mode = "har";
-      const inEl = document.getElementById("liveInput");
-      const outEl = document.getElementById("liveOutput");
-      const inLabel = document.getElementById("inLabel");
-      const outLabel = document.getElementById("outLabel");
-      const outStats = document.getElementById("outStats");
-      const metaEl = document.getElementById("liveMeta");
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const panel = document.getElementById('livePanel');
+    const input = document.getElementById('liveInput');
+    const output = document.getElementById('liveOutput');
+    const inputLabel = document.getElementById('inLabel');
+    const outputLabel = document.getElementById('outLabel');
+    const sourceLabel = document.getElementById('inSource');
+    const status = document.getElementById('liveMeta');
+    const report = document.getElementById('outStats');
+    const copyButton = document.getElementById('btnCopyLive');
+    const dropZone = document.getElementById('harDrop');
+    const filePicker = document.getElementById('harFile');
 
-      function b64uDecode(s) {
-        let b = s.replace(/-/g, "+").replace(/_/g, "/");
-        while (b.length % 4) b += "=";
-        return new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
-      }
+    const formatJson = value => JSON.stringify(value, null, 2);
+    const httpMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE']);
+    const harModes = {
+      har: { label: 'Sanitized HAR JSON', render: exportSanitizedHar },
+      openapi: { label: 'Inferred OpenAPI 3.1 JSON', render: ({ sanitizedHar }) => formatJson(inferOpenApiFromHar(sanitizedHar)) },
+      k6: { label: 'k6 JavaScript', render: ({ sanitizedHar }) => exportK6(sanitizedHar) },
+      prompt: { label: 'Debugging Prompt', render: buildDebuggingPrompt },
+    };
+    const decoders = {
+      jwt: { input: 'JWT or Bearer token', output: 'Decoded Claims and Audit', decode: decodeJwt },
+      proto: { input: 'Protobuf Wire Hex', output: 'Decoded Wire Fields', decode: value => decodeProtobufWire(value, { encoding: 'hex' }) },
+    };
 
-      function quickRedactHar(rawText) {
-        const obj = JSON.parse(rawText);
-        const map = new Map();
-        const counts = {};
-        let found = 0;
-        const ph = (t, v) => {
-          if (map.has(v)) return map.get(v);
-          counts[t] = (counts[t] || 0) + 1;
-          const p = `<REDACTED_${t}_${counts[t]}>`;
-          map.set(v, p);
-          return p;
-        };
-        let str = JSON.stringify(obj, null, 2);
-        const rules = [
-          ["JWT", /eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g],
-          ["STRIPE_KEY", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_]{8,}\b/g],
-          ["AWS_KEY", /\bAKIA[0-9A-Z]{16}\b/g],
-          ["GITHUB_TOKEN", /\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}\b/g],
-          ["COOKIE", /session_id=([^;"\s\\]+)/g],
-          ["SECRET", /"(?:webhook_secret|client_secret|password|access_token|refresh_token)"\s*:\s*"([^"]+)"/g]
-        ];
-        for (const [type, re] of rules) {
-          str = str.replace(re, (m, g1) => {
-            found++;
-            if (g1) return m.replace(g1, ph(type, g1));
-            return ph(type, m);
-          });
+    let mode = 'har';
+    let analysis;
+    let fileRead = 0;
+
+    function buildDebuggingPrompt({ sanitizedHar, stats }) {
+      // Only emit allowlisted HTTP methods, numeric statuses, and computed counts.
+      const entries = sanitizedHar.log.entries.slice(0, 30);
+      const steps = entries.map(({ request, response }, index) => {
+        const method = httpMethods.has(request?.method) ? request.method : 'OTHER';
+        const code = response?.status;
+        const result = Number.isInteger(code) && code >= 100 && code <= 599 ? code : 'no HTTP response';
+        return (index + 1) + '. ' + method + ' → ' + result;
+      });
+
+      return [
+        'Help me debug an HTTP request sequence from a sanitized browser capture.',
+        'Use the observed methods and statuses to suggest likely failure points and a minimal test plan. Call out missing information and ask for synthetic examples when needed.',
+        '',
+        'Requests captured: ' + stats.totalEntries,
+        'Redactions applied: ' + stats.totalFindings,
+        'High-entropy token redactions: ' + (stats.byType.ENTROPY ?? 0),
+        'Request sequence (first ' + entries.length + ' of ' + stats.totalEntries + '):',
+        ...steps,
+      ].join('\n');
+    }
+
+    function setStatus(message, error = false) {
+      status.textContent = message;
+      status.classList.toggle('error', error);
+    }
+
+    function clearOutput() {
+      output.value = '';
+      copyButton.disabled = true;
+      report.hidden = true;
+    }
+
+    function run() {
+      clearOutput();
+      try {
+        if (harModes[mode]) {
+          analysis ??= scanAndRedactHar(input.value);
+          output.value = harModes[mode].render(analysis);
+          const { totalFindings, uniqueSecrets, byType } = analysis.stats;
+          report.textContent = totalFindings + ' redactions · ' + uniqueSecrets
+            + ' unique secrets · ' + (byType.ENTROPY ?? 0) + ' high-entropy token redactions';
+          report.hidden = false;
+        } else {
+          output.value = formatJson(decoders[mode].decode(input.value));
         }
-        return { text: str, stats: `${found} replacements · ${map.size} unique tokens` };
+      } catch (error) {
+        setStatus(error.message, true);
+        return;
+      }
+      copyButton.disabled = false;
+      setStatus('Processed locally · 0 bytes uploaded');
+    }
+
+    function setMode(next) {
+      fileRead++;
+      mode = next;
+      for (const tab of tabs) {
+        const selected = tab.dataset.mode === mode;
+        tab.classList.toggle('active', selected);
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        if (selected) panel.setAttribute('aria-labelledby', tab.id);
       }
 
-      function quickDecodeJwt(tok) {
-        const parts = tok.trim().replace(/^Bearer\s+/i, "").split(".");
-        if (parts.length !== 3) throw new Error("JWT must have 3 dot-separated segments");
-        const header = JSON.parse(b64uDecode(parts[0]));
-        const payload = JSON.parse(b64uDecode(parts[1]));
-        const warnings = [];
-        if (!header.alg || String(header.alg).toLowerCase() === "none") warnings.push("CRITICAL: alg=none unsecured token");
-        if (!parts[2]) warnings.push("CRITICAL: empty signature segment");
-        if (payload.exp) payload._exp_iso = new Date(payload.exp * 1000).toISOString();
-        return { text: JSON.stringify({ header, payload, warnings }, null, 2), stats: `${warnings.length} warnings` };
+      const decoder = decoders[mode];
+      const draft = drafts[decoder ? mode : 'har'];
+      input.value = draft.value;
+      sourceLabel.textContent = draft.source;
+      inputLabel.textContent = decoder ? decoder.input : 'Input HAR 1.2 JSON';
+      outputLabel.textContent = decoder ? decoder.output : harModes[mode].label;
+      run();
+    }
+
+    function loadHar(value, source) {
+      drafts.har = { value, source };
+      analysis = undefined;
+      setMode('har');
+    }
+
+    async function readHarFile(files) {
+      if (!files.length) return;
+      const read = ++fileRead;
+      clearOutput();
+      if (files.length !== 1 || !/\.har$/i.test(files[0].name)) {
+        setStatus('Choose or drop one .har file.', true);
+        return;
       }
 
-      function quickDecodeProto(hex) {
-        const clean = hex.replace(/0x/gi, "").replace(/[^0-9a-fA-F]/g, "");
-        if (!clean || clean.length % 2) throw new Error("Invalid hex length");
-        const bytes = new Uint8Array(clean.length / 2);
-        for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-        function readV(b, o) {
-          let r = 0n, s = 0n;
-          while (o < b.length) {
-            const x = b[o++];
-            r |= BigInt(x & 127) << s;
-            if ((x & 128) === 0) return [r, o];
-            s += 7n;
-          }
-          throw new Error("Truncated varint");
-        }
-        function dec(b, d = 0) {
-          const out = [];
-          let o = 0;
-          while (o < b.length) {
-            const [tag, o1] = readV(b, o); o = o1;
-            const wt = Number(tag & 7n), fn = Number(tag >> 3n);
-            if (wt === 0) { const [v, o2] = readV(b, o); o = o2; out.push({ field: fn, wire: "varint", uint: v.toString() }); }
-            else if (wt === 2) {
-              const [len, o2] = readV(b, o); o = o2;
-              const sl = b.slice(o, o + Number(len)); o += Number(len);
-              const item = { field: fn, wire: "len-delim", bytes: sl.length, utf8: new TextDecoder().decode(sl) };
-              if (d < 3 && sl.length >= 2) { try { const n = dec(sl, d + 1); if (n.length && n.every(x => x.field > 0 && x.field < 500)) item.nested = n; } catch {} }
-              out.push(item);
-            } else if (wt === 5) {
-              const dv = new DataView(b.buffer, b.byteOffset + o, 4); o += 4;
-              out.push({ field: fn, wire: "32-bit", float: Math.round(dv.getFloat32(0, true) * 1e5) / 1e5, uint32: dv.getUint32(0, true) });
-            } else if (wt === 1) {
-              const dv = new DataView(b.buffer, b.byteOffset + o, 8); o += 8;
-              out.push({ field: fn, wire: "64-bit", double: dv.getFloat64(0, true) });
-            } else throw new Error("Unsupported wire type " + wt);
-          }
-          return out;
-        }
-        const fields = dec(bytes);
-        return { text: JSON.stringify({ byteLength: bytes.length, fields }, null, 2), stats: `${bytes.length} bytes · ${fields.length} fields` };
+      setStatus('Reading HAR file locally…');
+      let value;
+      try {
+        value = await files[0].text();
+      } catch (error) {
+        if (read === fileRead) setStatus('Unable to read the HAR file (' + error.name + ').', true);
+        return;
       }
+      if (read === fileRead) loadHar(value, 'Local HAR file');
+    }
 
-      function run() {
-        try {
-          let res;
-          if (mode === "har") res = quickRedactHar(inEl.value);
-          else if (mode === "jwt") res = quickDecodeJwt(inEl.value);
-          else res = quickDecodeProto(inEl.value);
-          outEl.textContent = res.text;
-          outStats.textContent = res.stats;
-          metaEl.textContent = "Executed locally · 0 KB sent";
-        } catch (e) {
-          outEl.textContent = "Error: " + e.message;
-          outStats.textContent = "Parse error";
-        }
+    for (const [index, tab] of tabs.entries()) {
+      tab.addEventListener('click', () => setMode(tab.dataset.mode));
+      tab.addEventListener('keydown', event => {
+        const next = {
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          ArrowRight: (index + 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        setMode(tabs[next].dataset.mode);
+        tabs[next].focus();
+      });
+    }
+
+    input.addEventListener('input', () => {
+      fileRead++;
+      const draft = { value: input.value, source: 'Edited input' };
+      if (harModes[mode]) {
+        drafts.har = draft;
+        analysis = undefined;
+      } else {
+        drafts[mode] = draft;
       }
+      sourceLabel.textContent = draft.source;
+      clearOutput();
+      setStatus('Input updated. Run Locally to refresh the output.');
+    });
 
-      function setMode(next) {
-        mode = next;
-        document.querySelectorAll(".dtab").forEach(b => b.classList.toggle("active", b.dataset.mode === next));
-        inEl.value = SAMPLES[next];
-        inLabel.textContent = next === "har" ? "Input HAR 1.2 JSON" : next === "jwt" ? "Input JWT (alg: none demo)" : "Input Protobuf Wire Hex";
-        outLabel.textContent = next === "har" ? "Sanitized HAR Output" : next === "jwt" ? "Decoded JWT + Audit Warnings" : "Decoded Wire Fields";
-        run();
+    document.getElementById('btnRunLive').addEventListener('click', () => {
+      fileRead++;
+      run();
+    });
+    document.getElementById('btnDemoHar').addEventListener('click', () => {
+      loadHar(demoHar, 'Synthetic Checkout / OAuth2');
+    });
+    document.getElementById('btnChooseHar').addEventListener('click', () => filePicker.click());
+    filePicker.addEventListener('change', () => {
+      readHarFile(filePicker.files);
+      filePicker.value = '';
+    });
+
+    dropZone.addEventListener('dragover', event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      dropZone.classList.add('dragging');
+    });
+    dropZone.addEventListener('dragleave', event => {
+      if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('dragging');
+    });
+    dropZone.addEventListener('drop', event => {
+      event.preventDefault();
+      dropZone.classList.remove('dragging');
+      readHarFile(event.dataTransfer.files);
+    });
+
+    copyButton.addEventListener('click', async () => {
+      const text = output.value;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        if (output.value !== text) return;
+        output.focus();
+        output.select();
+        setStatus('Clipboard unavailable. Copy the selected output manually.', true);
+        return;
       }
+      if (output.value === text) setStatus('Output copied to clipboard.');
+    });
 
-      document.querySelectorAll(".dtab").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
-      document.getElementById("btnRunLive").addEventListener("click", run);
-      setMode("har");
-    })();
+    setMode('har');
   </script>
 </body>
 </html>
