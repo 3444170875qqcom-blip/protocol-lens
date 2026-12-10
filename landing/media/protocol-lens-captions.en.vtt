@@ -1,0 +1,19 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.000
+The HAR you're attaching to that ticket still carries a live session cookie.
+
+00:00:05.000 --> 00:00:12.000
+ProtocolLens redacts it offline. One cookie, one placeholder, across every request, so the auth flow still reads.
+
+00:00:12.000 --> 00:00:19.000
+Then export the clean capture as a Playwright spec, pytest with httpx, cURL, or a zero-dependency Node mock.
+
+00:00:19.000 --> 00:00:26.000
+Paste a JWT: it flags alg none. Paste Protobuf hex: it decodes wire fields with no schema.
+
+00:00:26.000 --> 00:00:31.000
+No network calls: the page's own Content Security Policy blocks every one.
+
+00:00:31.000 --> 00:00:35.000
+MIT core, on the Edge and Firefox add-on stores today.
