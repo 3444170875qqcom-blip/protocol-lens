@@ -1,5 +1,5 @@
 /**
- * ProtocolLens v0.5.0 — Offline Side Panel Controller
+ * ProtocolLens v0.5.1 — Offline Side Panel Controller
  * Zero outbound network requests. All operations run locally via pure ESM libraries.
  */
 import { parseHar, scanAndRedactHar } from './lib/har_parser.js';
@@ -16,7 +16,7 @@ import {
 const BUILTIN_SAMPLE_HAR = {
   log: {
     version: '1.2',
-    creator: { name: 'ProtocolLens Built-in Sample', version: '0.5.0' },
+    creator: { name: 'ProtocolLens Built-in Sample', version: '0.5.1' },
     entries: [
       {
         startedDateTime: '2026-12-06T10:00:00.120Z',
@@ -174,15 +174,16 @@ const BUILTIN_SAMPLE_OPENAPI = {
 
 const SAMPLE_JWT =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.FAKE_SIG_DEMO_0001';
-const SAMPLE_PROTO_HEX = '089601120b73656e736f725f6d61696e1a0c0a066465765f3031102a250000c841';
+const SAMPLE_PROTO_HEX = '089601120b73656e736f725f6d61696e1a0a0a066465765f3031102a250000c841';
 
 const state = {
+  activeSourceType: null,
+  documentId: 0,
   rawHar: null,
   redactedResult: null,
   parsedSafeHar: null,
   openApiSpec: null,
-  lastExportText: '',
-  lastExportFilename: 'protocollens_export.txt',
+  lastExport: null,
   lastDecodeJson: '',
 };
 
@@ -234,15 +235,49 @@ function downloadText(text, filename, mime = 'text/plain;charset=utf-8') {
   showStatus(`Downloaded ${filename} (${blob.size} bytes)`);
 }
 
+function resetExport() {
+  state.lastExport = null;
+  $('exportPreview').textContent = '';
+  $('exportTitle').textContent = 'No export for this input and format';
+  $('exportMeta').textContent = '';
+  $('btnCopyExport').disabled = $('btnDlExport').disabled = true;
+}
+
+function resetDecode() {
+  state.lastDecodeJson = '';
+  $('btnCopyDecode').disabled = true;
+  $('decoderOutput').textContent = $('decoderMeta').textContent = '';
+  $('decoderModeLabel').textContent = 'Decoded Result';
+  $('decoderWarnings').innerHTML = '';
+  $('decoderWarnings').classList.add('hidden');
+}
+
+function beginDocument() {
+  state.documentId++;
+  state.activeSourceType = null;
+  state.rawHar = state.redactedResult = state.parsedSafeHar = state.openApiSpec = null;
+  $('btnCopySafeHar').disabled = $('btnDlSafeHar').disabled = true;
+  $('btnSpecToTs').disabled = $('btnSpecToMock').disabled = true;
+  for (const id of ['stEntries','stFindings','stUnique','stGql']) $(id).textContent = '0';
+  for (const id of ['entriesList','findingsList','hostsBadge','findingsBadge','specVersion','specEndpoints']) $(id).textContent = '';
+  $('specTitle').textContent = 'No OpenAPI / Swagger JSON Loaded';
+  resetExport();
+  resetDecode();
+  $('decoderInput').value = '';
+  return state.documentId;
+}
+
 function processHar(rawHarObj, sourceLabel = 'HAR') {
-  state.rawHar = rawHarObj;
   const includeEmails = $('optEmails').checked;
   const includeIpv4 = $('optIpv4').checked;
   const redacted = scanAndRedactHar(rawHarObj, { includeEmails, includeIpv4 });
   const parsed = parseHar(redacted.sanitizedHar);
 
+  state.activeSourceType = 'har';
+  state.rawHar = rawHarObj;
   state.redactedResult = redacted;
   state.parsedSafeHar = parsed;
+  $('btnCopySafeHar').disabled = $('btnDlSafeHar').disabled = false;
 
   $('stEntries').textContent = String(parsed.summary.totalEntries);
   $('stFindings').textContent = String(redacted.stats.totalFindings);
@@ -286,7 +321,9 @@ function processHar(rawHarObj, sourceLabel = 'HAR') {
 
 function processOpenApi(specObj, sourceLabel = 'OpenAPI') {
   const spec = parseOpenApi(specObj);
+  state.activeSourceType = 'openapi';
   state.openApiSpec = spec;
+  $('btnSpecToTs').disabled = $('btnSpecToMock').disabled = false;
   $('specTitle').textContent = `${spec.title} (${spec.summary.endpointCount} endpoints)`;
   $('specVersion').textContent = `OpenAPI ${spec.specVersion} · v${spec.version}`;
 
@@ -305,72 +342,66 @@ function processOpenApi(specObj, sourceLabel = 'OpenAPI') {
 }
 
 function refreshExportView() {
+  resetExport();
   const fmt = $('exportFormat').value;
+  const src = state.activeSourceType === 'har' ? state.parsedSafeHar : state.openApiSpec;
+  if (!src || (state.activeSourceType === 'openapi' && !['ts','mock'].includes(fmt))) return;
   let out = '';
   let filename = 'protocollens_export.txt';
 
   try {
     if (fmt === 'safe-har') {
-      if (!state.redactedResult) return;
       out = exportSanitizedHar(state.redactedResult);
       filename = 'sanitized.har';
     } else if (fmt === 'playwright') {
-      if (!state.parsedSafeHar) return;
       out = exportPlaywrightTest(state.parsedSafeHar);
       filename = 'protocollens.spec.ts';
     } else if (fmt === 'pytest') {
-      if (!state.parsedSafeHar) return;
       out = exportPytestHttpx(state.parsedSafeHar);
       filename = 'test_protocollens.py';
     } else if (fmt === 'curl') {
-      if (!state.parsedSafeHar) return;
       out = exportCurl(state.parsedSafeHar, { shell: 'bash' });
       filename = 'replay.sh';
     } else if (fmt === 'curl-ps') {
-      if (!state.parsedSafeHar) return;
       out = exportCurl(state.parsedSafeHar, { shell: 'powershell' });
       filename = 'replay.ps1';
     } else if (fmt === 'ts') {
-      const src = state.openApiSpec || state.parsedSafeHar;
-      if (!src) return;
       out = exportTypeScriptClient(src);
       filename = 'api_client.ts';
     } else if (fmt === 'mock') {
-      const src = state.openApiSpec || state.parsedSafeHar;
-      if (!src) return;
       out = exportMockServer(src);
       filename = 'mock_server.mjs';
     }
 
-    state.lastExportText = out;
-    state.lastExportFilename = filename;
+    if (!out.trim()) return;
+    state.lastExport = { documentId: state.documentId, fmt, out, filename };
+    $('btnCopyExport').disabled = $('btnDlExport').disabled = false;
     $('exportPreview').textContent = out;
     $('exportTitle').textContent = `Generated: ${filename}`;
     $('exportMeta').textContent = `${new Blob([out]).size} bytes`;
   } catch (err) {
-    $('exportPreview').textContent = `// Export error: ${err.message}`;
+    $('exportTitle').textContent = `Export error: ${err.message}`;
   }
 }
 
 function runDecode(mode = 'auto') {
   const raw = $('decoderInput').value.trim();
+  resetDecode();
   if (!raw) {
     showStatus('Paste a JWT, Protobuf hex/base64, or .proto schema first.', true);
     return;
   }
   const warnBox = $('decoderWarnings');
-  warnBox.innerHTML = '';
-  warnBox.classList.add('hidden');
 
   try {
     let result;
     let label = '';
-    const looksLikeJwt = mode === 'jwt' || (mode === 'auto' && /^((Bearer\s+)?eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)$/.test(raw));
+    const looksLikeJwt = mode === 'jwt' || (mode === 'auto' && /^(?:Bearer\s+)?[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/i.test(raw));
     const looksLikeProtoSchema = mode === 'auto' && /\b(syntax\s*=|message\s+\w+\s*\{|service\s+\w+\s*\{)/.test(raw);
 
     if (looksLikeJwt) {
       result = decodeJwt(raw);
-      label = `JWT Decoded · Status: ${result.expiryStatus}`;
+      label = `${result.verification} · Time claims: ${result.expiryStatus}`;
       if (result.warnings.length) {
         warnBox.innerHTML = result.warnings
           .map((w) => `<div class="warn-item ${escapeHtml(w.severity)}"><strong>${escapeHtml(w.code)}</strong>: ${escapeHtml(w.message)}</div>`)
@@ -387,22 +418,27 @@ function runDecode(mode = 'auto') {
 
     const formatted = JSON.stringify(result, null, 2);
     state.lastDecodeJson = formatted;
+    $('btnCopyDecode').disabled = false;
     $('decoderModeLabel').textContent = label;
     $('decoderMeta').textContent = `${formatted.length} chars`;
     $('decoderOutput').textContent = formatted;
     showStatus(label);
   } catch (err) {
-    $('decoderOutput').textContent = `Decode error: ${err.message}`;
     showStatus(`Decode failed: ${err.message}`, true);
   }
 }
 
 function handleUploadedFile(file) {
+  const documentId = beginDocument();
   const reader = new FileReader();
+  reader.onerror = () => {
+    if (documentId === state.documentId) showStatus(`Unable to read ${file.name}`, true);
+  };
   reader.onload = () => {
+    if (documentId !== state.documentId) return;
     const text = String(reader.result || '');
     try {
-      if (file.name.endsWith('.proto')) {
+      if (/\.(?:proto|txt)$/i.test(file.name)) {
         $('decoderInput').value = text;
         switchTab('decoder');
         runDecode('auto');
@@ -419,6 +455,7 @@ function handleUploadedFile(file) {
         throw new Error('JSON is neither HAR 1.2 nor OpenAPI 3.x / Swagger 2.0');
       }
     } catch (err) {
+      beginDocument();
       showStatus(`Failed to load ${file.name}: ${err.message}`, true);
     }
   };
@@ -431,11 +468,13 @@ document.querySelectorAll('.tab').forEach((btn) => {
 });
 
 $('btnLoadSample').addEventListener('click', () => {
+  beginDocument();
   processHar(BUILTIN_SAMPLE_HAR, 'Built-in Checkout + GraphQL Sample');
   switchTab('sanitizer');
 });
 
 $('btnLoadSampleSpec').addEventListener('click', () => {
+  beginDocument();
   processOpenApi(BUILTIN_SAMPLE_OPENAPI, 'Built-in Payments OpenAPI');
 });
 
@@ -475,8 +514,14 @@ $('btnDlSafeHar').addEventListener('click', () => {
 });
 
 $('exportFormat').addEventListener('change', refreshExportView);
-$('btnCopyExport').addEventListener('click', () => copyText(state.lastExportText, `Copied ${state.lastExportFilename}`));
-$('btnDlExport').addEventListener('click', () => downloadText(state.lastExportText, state.lastExportFilename));
+function useExport(action) {
+  const item = state.lastExport;
+  if (item?.documentId !== state.documentId || item.fmt !== $('exportFormat').value) return resetExport();
+  action(item.out, item.filename);
+}
+$('btnCopyExport').addEventListener('click', () => useExport((text, name) => copyText(text, `Copied ${name}`)));
+$('btnDlExport').addEventListener('click', () => useExport(downloadText));
+$('decoderInput').addEventListener('input', resetDecode);
 
 $('btnSampleJwt').addEventListener('click', () => {
   $('decoderInput').value = SAMPLE_JWT;
@@ -492,33 +537,45 @@ $('btnDecodeProto').addEventListener('click', () => runDecode('proto'));
 $('btnCopyDecode').addEventListener('click', () => copyText(state.lastDecodeJson, 'Copied decoded JSON'));
 
 $('btnSpecToTs').addEventListener('click', () => {
-  if (!state.openApiSpec) processOpenApi(BUILTIN_SAMPLE_OPENAPI, 'Built-in Payments OpenAPI');
+  if (state.activeSourceType !== 'openapi') return;
   $('exportFormat').value = 'ts';
   refreshExportView();
   switchTab('export');
 });
 $('btnSpecToMock').addEventListener('click', () => {
-  if (!state.openApiSpec) processOpenApi(BUILTIN_SAMPLE_OPENAPI, 'Built-in Payments OpenAPI');
+  if (state.activeSourceType !== 'openapi') return;
   $('exportFormat').value = 'mock';
   refreshExportView();
   switchTab('export');
 });
 
-// Listen for context menu selection decode
-if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-  chrome.storage.local.get(['pendingDecode'], (res) => {
-    if (res?.pendingDecode?.text) {
-      $('decoderInput').value = res.pendingDecode.text;
-      switchTab('decoder');
-      runDecode('auto');
-      chrome.storage.local.remove('pendingDecode');
+beginDocument();
+if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+  const currentWindow = chrome.windows.getCurrent();
+  let pending = Promise.resolve();
+  async function consume(message) {
+    const { id } = await currentWindow;
+    if (message && (message.windowId !== id || !message.key?.startsWith(`pendingDecode:${id}:`))) return;
+    const records = await chrome.storage.session.get(message ? message.key : null);
+    let latest;
+    for (const [key, item] of Object.entries(records)) {
+      if (!key.startsWith('pendingDecode:')) continue;
+      const age = Date.now() - item.ts;
+      const fresh = Number.isFinite(item.ts) && age >= 0 && age < 60000;
+      if (fresh && !key.startsWith(`pendingDecode:${id}:`)) continue;
+      await chrome.storage.session.remove(key);
+      if (fresh && item.windowId === id && (!latest || latest.ts <= item.ts)) latest = item;
     }
+    if (!latest || Date.now() - latest.ts >= 60000) return;
+    $('decoderInput').value = latest.text;
+    switchTab('decoder');
+    runDecode('auto');
+  }
+  function enqueue(message) {
+    pending = pending.then(() => consume(message)).catch(error => showStatus(`Selection handoff failed: ${error.message}`, true));
+  }
+  chrome.runtime.onMessage.addListener(message => {
+    if (message?.type === 'PROTOCOLLENS_DECODE') enqueue(message);
   });
-  chrome.runtime?.onMessage?.addListener((msg) => {
-    if (msg?.type === 'PROTOCOLLENS_DECODE' && msg.payload?.text) {
-      $('decoderInput').value = msg.payload.text;
-      switchTab('decoder');
-      runDecode('auto');
-    }
-  });
+  enqueue();
 }

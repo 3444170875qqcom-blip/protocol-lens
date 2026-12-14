@@ -1,5 +1,5 @@
 /**
- * ProtocolLens v0.5.0 — Offline JWT Decoder, Protobuf Wire + .proto Parser, OpenAPI 3.x/Swagger 2.0 Parser
+ * ProtocolLens v0.5.1 — Offline JWT Decoder, Protobuf Wire + .proto Parser, OpenAPI 3.x/Swagger 2.0 Parser
  * Zero external dependencies, pure ESM (browser + Node).
  */
 
@@ -112,13 +112,6 @@ export function decodeJwt(token, { nowMs = Date.now() } = {}) {
         code: 'TOKEN_EXPIRED',
         message: `Token expired at ${timestamps.exp.iso}.`,
       });
-    } else if (timestamps.nbf && timestamps.nbf.epoch > nowSec) {
-      expiryStatus = 'not_yet_valid';
-      warnings.push({
-        severity: 'warning',
-        code: 'TOKEN_NOT_YET_VALID',
-        message: `Token is not valid until ${timestamps.nbf.iso}.`,
-      });
     } else {
       expiryStatus = 'valid';
     }
@@ -130,9 +123,19 @@ export function decodeJwt(token, { nowMs = Date.now() } = {}) {
     });
   }
 
+  if (timestamps.nbf && timestamps.nbf.epoch > nowSec) {
+    if (expiryStatus !== 'expired') expiryStatus = 'not_yet_valid';
+    warnings.push({
+      severity: 'warning',
+      code: 'TOKEN_NOT_YET_VALID',
+      message: `Token is not valid until ${timestamps.nbf.iso}.`,
+    });
+  }
+
   const sigBytes = rawSig ? base64UrlToBytes(rawSig) : new Uint8Array(0);
 
   return {
+    verification: 'Decoded only (signature not verified)',
     header,
     payload,
     signature: {

@@ -1,0 +1,17 @@
+# ProtocolLens (llms.txt)
+
+> Zero-upload HAR 1.2 secret sanitizer and local privacy gateway for AI debugging, OpenAPI 3.1 inferrer, runnable Playwright/pytest/k6/TS/Mock exporter, offline JWT & Protobuf wire decoder, browser side panel, CLI, and 6-tool stdio MCP server.
+
+## Links
+- Live Offline Browser Workbench: https://3444170875qqcom-blip.github.io/protocol-lens/
+- Privacy Policy: https://3444170875qqcom-blip.github.io/protocol-lens/privacy.html
+- GitHub Repository (MIT): https://github.com/3444170875qqcom-blip/protocol-lens
+- Agent Skill Instructions: https://raw.githubusercontent.com/3444170875qqcom-blip/protocol-lens/main/SKILL.md
+
+## MCP Server (`bin/protocollens-mcp.mjs`, stdio JSON-RPC 2.0)
+- `prepare_ai_debug_bundle(har_path | har_json, include_assets?, max_body_chars?, policy?)`
+- `sanitize_har(har_path | har_json, include_emails?, include_ipv4?, policy?)`
+- `export_from_har(har_path | har_json, format, policy?)`
+- `infer_openapi(har_path | har_json, policy?)`
+- `decode_jwt(token)`
+- `decode_protobuf_hex(payload, encoding?)`

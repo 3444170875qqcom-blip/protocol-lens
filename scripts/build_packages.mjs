@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * ProtocolLens v0.5.0 — Dual-Store $0 Packager (Zero External Dependencies)
+ * ProtocolLens — Dual-Store $0 Packager (Zero External Dependencies)
  * 1. Ensures extension icons + 6 store screenshots exist (via scripts/generate_assets.py)
- * 2. Builds dist/protocollens-v0.5.0-chrome-edge.zip (Chrome Web Store / Edge Add-ons MV3)
- * 3. Builds dist/protocollens-v0.5.0-firefox-amo.zip (Firefox AMO MV3 with sidebar_action + gecko metadata)
+ * 2. Builds Chrome Web Store / Edge Add-ons MV3 ZIP
+ * 3. Builds Firefox AMO MV3 ZIP with sidebar_action + gecko metadata
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension');
 const DIST_DIR = path.join(ROOT, 'dist');
-const VERSION = '0.5.0';
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 
 // --- Zero-dependency standard ZIP writer (deflate level 9, forward-slash POSIX paths) ---
 const CRC_TABLE = new Uint32Array(256);
@@ -147,11 +147,7 @@ function buildFirefoxManifest(chromeManifest) {
 function ensureAssets() {
   const pyScript = path.join(ROOT, 'scripts', 'generate_assets.py');
   const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
-  try {
-    execFileSync(pythonCmd, [pyScript], { stdio: 'inherit' });
-  } catch (err) {
-    console.warn(`Warning: ${pythonCmd} asset generation failed (${err.message})`);
-  }
+  execFileSync(pythonCmd, [pyScript], { stdio: 'inherit' });
 }
 
 function main() {
@@ -159,6 +155,7 @@ function main() {
   ensureAssets();
 
   const chromeManifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
+  if (chromeManifest.version !== VERSION) throw new Error('Package and manifest versions differ');
   if (chromeManifest.description.length > 132) {
     throw new Error(`Manifest description exceeds 132 chars (${chromeManifest.description.length})`);
   }

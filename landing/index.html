@@ -200,13 +200,13 @@
         <h1>Sanitize HAR captures, decode JWT &amp; Protobuf wire bytes, and export runnable tests — 100% locally.</h1>
         <p class="lead">
           Never paste production cookies, bearer tokens, or internal API traces into random online converters again.
-          ProtocolLens deterministically redacts secrets with correlated placeholders and turns HAR or OpenAPI specs into
-          Playwright tests, pytest+httpx suites, cURL, TypeScript clients, and zero-dependency Node mock servers right in your browser.
+          Redact detected HAR secrets before exporting Playwright tests, pytest+httpx suites or cURL commands.
+          Both HAR and OpenAPI JSON can generate TypeScript clients and Node mock servers. Review exports before sharing.
         </p>
         <div class="cta-row">
           <a class="btn btn-dark" href="#live">Try Live Workbench</a>
           <a class="btn btn-outline" href="./tools/har-sanitizer.html">Open Full HAR Sanitizer</a>
-          <span class="cta-note">v0.5.0 · Pure ESM · 0 network calls · MIT open-source core</span>
+          <span class="cta-note">v0.5.1 · Pure ESM · 0 network calls · MIT open-source core</span>
         </div>
 
         <div class="bench">
@@ -384,11 +384,11 @@
           </div>
           <div class="feat">
             <h3>2. Instant Test &amp; Mock Generation</h3>
-            <p>Turn redacted HARs or OpenAPI 3.x specs directly into runnable <code>@playwright/test</code>, <code>pytest+httpx</code>, Bash/PowerShell cURL, TypeScript fetch clients, or standalone <code>node:http</code> mocks.</p>
+            <p>Export redacted HARs to Playwright, pytest/httpx, Bash or PowerShell cURL, TypeScript fetch clients and Node.js mocks. OpenAPI JSON supports the client and mock exports only.</p>
           </div>
           <div class="feat">
             <h3>3. Built-in Stdio MCP Server</h3>
-            <p>Expose <code>sanitize_har</code>, <code>export_from_har</code>, <code>decode_jwt</code>, and <code>decode_protobuf_hex</code> to coding agents so raw production credentials never enter LLM context.</p>
+            <p>Expose local HAR and decoder tools to coding agents. Rules can miss secrets: review exports and decoded data before sharing them with a model.</p>
           </div>
         </div>
         <pre style="margin-top:22px;background:var(--dark);color:#dce3ea;padding:16px;border-radius:4px;font-family:var(--mono);font-size:12.5px;overflow:auto;"># Sanitize a production HAR locally before sharing in Jira / Slack / AI chat
@@ -419,21 +419,21 @@ node bin/protocollens.mjs decode-proto 089601120b73656e736f725f6d61696e</pre>
     <section id="pricing" class="band">
       <div class="wrap">
         <h2>Publicly Available Today — Open-Core MIT + Pro Lifetime</h2>
-        <p class="sec-sub">ProtocolLens v0.5.0 core (12 live offline web tools, browser extension, CLI, and stdio MCP server) is live and free to download today. Upgrade once for enterprise redaction policy packs and batch folder sanitization.</p>
+        <p class="sec-sub">ProtocolLens core includes offline web tools, a browser extension, CLI, and stdio MCP server. Upgrade once for enterprise redaction policy packs and batch folder sanitization.</p>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;margin-top:20px;">
           <div style="border:1px solid var(--line);background:#fff;padding:24px;border-radius:4px;">
             <div style="font-family:var(--mono);font-size:12px;color:var(--gold);text-transform:uppercase;">Community · MIT</div>
             <div style="font-family:var(--mono);font-size:30px;font-weight:700;margin:6px 0 12px;">$0 <span style="font-size:14px;font-weight:400;color:var(--ink-dim);">forever</span></div>
             <p style="color:var(--ink-dim);font-size:14px;margin:0 0 16px;">All 12 offline browser tools, Edge/Firefox extension packages, Node CLI, and stdio MCP server available right now.</p>
-            <a class="btn btn-outline" href="https://github.com/3444170875qqcom-blip/protocol-lens/releases/tag/v0.5.0" target="_blank" rel="noopener">Download v0.5.0 Free</a>
+            <a class="btn btn-outline" href="https://github.com/3444170875qqcom-blip/protocol-lens/releases" target="_blank" rel="noopener">Download Free Releases</a>
           </div>
           <div style="border:2px solid var(--gold);background:#fff;padding:24px;border-radius:4px;">
             <div style="font-family:var(--mono);font-size:12px;color:var(--gold);text-transform:uppercase;">ProtocolLens Pro · Lifetime</div>
-            <div style="font-family:var(--mono);font-size:30px;font-weight:700;margin:6px 0 12px;">$19 <span style="font-size:14px;font-weight:400;color:var(--ink-dim);">one-time · instant license key</span></div>
+            <div style="font-family:var(--mono);font-size:30px;font-weight:700;margin:6px 0 12px;">$5 <span style="font-size:14px;font-weight:400;color:var(--ink-dim);">one-time · instant license key</span></div>
             <p style="color:var(--ink-dim);font-size:14px;margin:0 0 16px;">Custom regex/PII redaction policy packs, batch HAR folder processing, gRPC reflection helpers, and 14-day refund guarantee.</p>
             <div style="display:flex;flex-wrap:wrap;gap:10px;">
-              <a class="btn btn-dark" href="https://checkout.dodopayments.com/buy/pdt_0NtZq5gIpFCj46U1qEk6e?quantity=1" target="_blank" rel="noopener">Buy Pro License ($19)</a>
-              <a class="btn btn-outline" href="https://checkout.dodopayments.com/buy/pdt_0NtZr8Dj6ZmlkQDWCvmgj?quantity=1" target="_blank" rel="noopener">All-in-One Suite ($39 · 3 Tools)</a>
+              <a class="btn btn-dark" href="https://checkout.dodopayments.com/buy/pdt_0NtZq5gIpFCj46U1qEk6e?quantity=1" target="_blank" rel="noopener">Buy Pro License ($5)</a>
+              <a class="btn btn-outline" href="https://checkout.dodopayments.com/buy/pdt_0NtZr8Dj6ZmlkQDWCvmgj?quantity=1" target="_blank" rel="noopener">All-in-One Suite ($12 · 3 Tools)</a>
             </div>
           </div>
         </div>
@@ -443,7 +443,8 @@ node bin/protocollens.mjs decode-proto 089601120b73656e736f725f6d61696e</pre>
   </main>
 
   <footer class="wrap">
-    <div>ProtocolLens v0.5.0 · Built by Zhiqiang Li · MIT License</div>
+    <div>ProtocolLens v0.5.1 · Built by Zhiqiang Li · MIT License</div>
+    <p>ProtocolLens complies with the Chrome Web Store User Data Policy, including the Limited Use requirements. Right-click selections are processed locally in the same window using in-memory <code>chrome.storage.session</code>. The handoff is deleted immediately on consumption and expires after 60 seconds.</p>
     <div>
       <a href="https://github.com/3444170875qqcom-blip/protocol-lens" target="_blank" rel="noopener">GitHub</a> ·
       <a href="./privacy.html">Privacy Policy</a> ·
@@ -461,7 +462,7 @@ node bin/protocollens.mjs decode-proto 089601120b73656e736f725f6d61696e</pre>
     const demoHar = JSON.stringify({
       log: {
         version: '1.2',
-        creator: { name: 'ProtocolLens Synthetic Demo', version: '0.5.0' },
+        creator: { name: 'ProtocolLens Synthetic Demo', version: '0.5.1' },
         entries: [
           {
             request: {

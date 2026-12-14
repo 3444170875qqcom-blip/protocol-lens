@@ -6,5 +6,6 @@ node_modules/
 dist/*.tmp
 
 # Internal launch drafts & build artifacts (published via GitHub Releases)
-launch/
+launch/*
+!launch/store_listing.md
 dist/

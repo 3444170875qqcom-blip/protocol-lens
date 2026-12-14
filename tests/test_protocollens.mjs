@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ProtocolLens v0.5.0 — Comprehensive Zero-Dependency Test Suite
+ * ProtocolLens v0.5.1 — Comprehensive Zero-Dependency Test Suite
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { webcrypto } from 'node:crypto';
 
 import { parseHar, scanAndRedactHar } from '../extension/lib/har_parser.js';
 import * as harTools from '../extension/lib/har_parser.js';
@@ -29,9 +30,10 @@ const SAMPLES = path.join(ROOT, 'samples');
 let passed = 0;
 let failed = 0;
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    const result = fn();
+    if (result instanceof Promise) await result;
     passed++;
     console.log(`  PASS  ${name}`);
   } catch (err) {
@@ -40,7 +42,7 @@ function test(name, fn) {
   }
 }
 
-console.log('ProtocolLens v0.5.0 Test Suite\n');
+console.log('ProtocolLens v0.5.1 Test Suite\n');
 
 test('landing engine matches the extension byte-for-byte and keeps checkout and legal links', () => {
   const landing = fs.readFileSync(path.join(ROOT, 'landing', 'index.html'), 'utf8');
@@ -111,6 +113,7 @@ test('oauth2_pkce_login.har: parses OAuth2 flow and removes all tokens/secrets/c
   const safeStr = exportSanitizedHar(res);
   const forbidden = [
     'FAKE_OAUTH_SID_11223344',
+    'authcode_FAKE_001',
     'cli_sec_FAKE_OAUTH_9900',
     'verifier_FAKE_PKCE_5544332211',
     'FAKE_RSA_SIG_DEMO_002',
@@ -322,7 +325,7 @@ test('MCP stdio server: initialize, tools/list, and tools/call for all 4 tools',
 
   assert.equal(replies[0].result.serverInfo.name, 'protocollens-mcp');
   assert.deepEqual(replies[1].result.tools.map((tool) => tool.name).filter((name) => name !== 'infer_openapi'),
-    ['sanitize_har', 'export_from_har', 'decode_jwt', 'decode_protobuf_hex']);
+    ['sanitize_har', 'prepare_ai_debug_bundle', 'export_from_har', 'decode_jwt', 'decode_protobuf_hex']);
 
   const sanRes = JSON.parse(replies[2].result.content[0].text);
   assert.ok(sanRes.stats.totalFindings >= 10);
@@ -710,13 +713,303 @@ test('MCP advertises and calls infer_openapi and the k6 export against sanitized
   });
   assert.equal(proc.status, 0, proc.stderr);
   const [list, inference, k6] = proc.stdout.trim().split(/\r?\n/).map(JSON.parse);
-  assert.ok(list.result.tools.find((tool) => tool.name === 'infer_openapi').inputSchema.required.includes('har_json'));
+  const inferSchema = list.result.tools.find((tool) => tool.name === 'infer_openapi').inputSchema;
+  assert.ok(inferSchema.properties.har_json && inferSchema.properties.har_path);
   assert.ok(list.result.tools.find((tool) => tool.name === 'export_from_har').inputSchema.properties.format.enum.includes('k6'));
   const spec = JSON.parse(inference.result.content[0].text);
   assert.equal(spec.openapi, '3.1.0');
   assert.ok(spec.paths['/items/{id}/related/{uuid}'].post);
   assert.match(JSON.parse(k6.result.content[0].text).output, /__ENV\.API_TOKEN/);
   assert.ok(!proc.stdout.includes(OPAQUE));
+});
+
+const readProject = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const oauthHar = JSON.parse(readProject('samples/oauth2_pkce_login.har'));
+const graphqlHar = JSON.parse(readProject('samples/graphql_workspace.har'));
+const replayExporters = [exportCurl, exportPlaywrightTest, exportPytestHttpx, exportTypeScriptClient, exportMockServer];
+
+test('P01 OAuth fixture: scan + 8 exporters, authcode_FAKE_001 occurrences = 0', () => {
+  const result = scanAndRedactHar(oauthHar);
+  const outputs = [result, exportSanitizedHar(result), ...replayExporters.map(render => render(result.sanitizedHar)),
+    exporters.inferOpenApiFromHar(result.sanitizedHar), exporters.exportK6(result.sanitizedHar)];
+  assert.deepEqual(outputs.map(output => JSON.stringify(output).split('authcode_FAKE_001').length - 1), Array(9).fill(0));
+});
+
+test('P01 isolated redirects, query, JSON, form, metadata and OTP; business code retained', () => {
+  const data = makeHar({request: {
+    url: 'https://example.invalid/callback?code=queryMARK&sig=sigMARK',
+    queryString: [{name:'code', value:'listMARK'}],
+    postData: {mimeType:'application/x-www-form-urlencoded', text:'code=formMARK&grant_type=authorization_code',
+      params:[{name:'code',value:'paramMARK'},{name:'grant_type',value:'authorization_code'}]},
+  }, response: {
+    headers:[{name:'Location',value:'/finish?code=headerMARK'}], redirectURL:'../done#code=redirectMARK',
+    content:jsonBody({grant_type:'authorization_code', code:'jsonMARK', sessionid:'sessionMARK', otp:936482}),
+  }}, {request:{postData:jsonBody({code:'SKU-BLUE'})},response:{content:jsonBody({code:200})}});
+  data.log.comment = 'formMARK headerMARK queryMARK';
+  const safe = scan(data);
+  assert.doesNotMatch(JSON.stringify(safe), /MARK|936482/);
+  assert.equal(JSON.parse(safe.log.entries[1].request.postData.text).code, 'SKU-BLUE');
+  assert.equal(JSON.parse(safe.log.entries[1].response.content.text).code, 200);
+  for (const postData of [jsonBody({code:'bodyMARK',grant_type:'authorization_code'}),
+    {mimeType:'application/x-www-form-urlencoded',text:'grant_type=authorization_code&code=bodyMARK'},
+    {params:[{name:'code',value:'bodyMARK'},{name:'code_verifier',value:'verifierMARK'}]}]) {
+    assert.doesNotMatch(JSON.stringify(scan(makeHar({request:{method:'POST',postData}}))), /MARK/);
+  }
+});
+
+test('P03/P06/P11 permissions, store feature matrix, Limited Use and temporary storage', () => {
+  const manifest = JSON.parse(readProject('extension/manifest.json'));
+  assert.deepEqual(manifest.permissions.sort(), ['contextMenus','sidePanel','storage']);
+  assert.equal(manifest.version, '0.5.1');
+  assert.equal(JSON.parse(readProject('package.json')).version, manifest.version);
+  assert.ok(readProject('extension/sidepanel.html').includes('v0.5.1'));
+  const listing = readProject('launch/store_listing.md');
+  assert.match(listing, /OpenAPI.*only.*TypeScript.*mock/i);
+  assert.match(listing, /review.*export/i);
+  assert.doesNotMatch(listing, /0 raw credentials leaked|activeTab|storage\.local|Inspect endpoints, parameters/i);
+  for (const page of ['landing/index.html','landing/privacy.html']) {
+    const html = readProject(page);
+    assert.match(html, /Chrome Web Store User Data Policy/);
+    assert.match(html, /Limited Use/);
+    assert.match(html, /chrome\.storage\.session/);
+    assert.doesNotMatch(html, /activeTab|chrome\.storage\.local/);
+  }
+});
+
+const multipleOrigins = makeHar({request:{url:'https://a.invalid/pay?foo=1&foo=2'}},
+  {request:{url:'https://b.invalid/graphql?limit=7', method:'POST'}});
+test('P07/P08 Playwright, pytest and TS preserve both origins and repeated query values', () => {
+  for (const render of [exportPlaywrightTest, exportPytestHttpx, exportTypeScriptClient]) {
+    const code = render(multipleOrigins);
+    for (const entry of multipleOrigins.log.entries) assert.ok(code.includes(entry.request.url), render.name);
+  }
+});
+
+const unusualSpec = {openapi:'3.0.3', info:{title:'Orders\nthrow 42',version:'1'},paths:{
+  '/orders/{order-id}': {get:{operationId:'getOrder',summary:'*/\nthrow 42',parameters:[
+    {in:'path',name:'order-id',required:true},{in:'query',name:'sort-by'}], responses:{204:{description:'Empty'}}}},
+}};
+test('P08/P10 TS quoted parameter keys, encoded access, safe comments and empty/text responses', () => {
+  const source = exportTypeScriptClient(unusualSpec);
+  assert.match(source, /"order-id": string/);
+  assert.match(source, /params\["order-id"\]/);
+  assert.match(source, /"sort-by"\?: string/);
+  assert.doesNotMatch(source, /\nthrow 42/);
+  for (const code of [source, exportTypeScriptClient(multipleOrigins)]) {
+    assert.match(code, /status === 204/);
+    assert.match(code, /headers.get\(['"]content-type['"]\)/i);
+    assert.match(code, /res.text\(\)/);
+  }
+});
+
+test('P09 real GraphQL mock: 2 distinct operations, unknown 404, duplicate warning', () => {
+  const safe = scan(graphqlHar);
+  const code = exportMockServer(safe, {port:0});
+  const script = `
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      for (const operationName of ['GetWorkspaceProjects','RotateWebhookSecret','Unknown']) {
+        const response = await fetch('http://127.0.0.1:' + server.address().port + '/graphql', {
+          method:'POST',body:JSON.stringify({operationName})
+        });
+        console.log(JSON.stringify([response.status, await response.json()]));
+      }
+    } finally { server.close(); }
+  `;
+  const output = execFileSync(process.execPath, ['--input-type=module'], {input:code+script,encoding:'utf8',timeout:10000,env:{...process.env,PORT:'0'}});
+  const rows = output.trim().split(/\r?\n/).slice(-3).map(line => JSON.parse(line));
+  assert.deepEqual(rows.slice(0,2), safe.log.entries.map(entry => [entry.response.status, JSON.parse(entry.response.content.text)]));
+  assert.equal(rows[2][0],404);
+  safe.log.entries.push(safe.log.entries[0]);
+  assert.match(exportMockServer(safe), /\/\/ WARNING:.*conflict/i);
+});
+
+test('P09 anonymous queries select by text; ambiguous duplicates return 409, CORS off', () => {
+  const route = key => ({request:{url:'https://example.invalid/graphql',method:'POST',postData:jsonBody({query:`{ ${key} }`})},
+    response:{content:jsonBody({data:key})}});
+  const code = exportMockServer(makeHar(route('first'), route('second'), route('first')), {port:0});
+  const script = `
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      for (const query of ['{ first }','{ second }']) {
+        const response = await fetch('http://127.0.0.1:' + server.address().port + '/graphql', {method:'POST',body:JSON.stringify({query})});
+        console.log(JSON.stringify([response.status,response.headers.get('access-control-allow-origin'),await response.text()]));
+      }
+    } finally { server.close(); }
+  `;
+  const output = execFileSync(process.execPath,['--input-type=module'],{input:code+script,encoding:'utf8',timeout:10000,env:{...process.env,PORT:'0'}});
+  const [conflict, success] = output.trim().split(/\r?\n/).slice(-2).map(line => JSON.parse(line));
+  assert.deepEqual(conflict,[409,null,'Ambiguous mock route']);
+  assert.deepEqual(success.slice(0,2),[200,null]);
+  assert.deepEqual(JSON.parse(success[2]),{data:'second'});
+});
+
+test('P10 reject invalid methods, header injection and unsafe URLs; serialize untrusted literals', () => {
+  for (const render of replayExporters) {
+    assert.throws(() => render(makeHar({request:{method:'POST; other'}})), /method/i);
+    assert.throws(() => render(makeHar({request:{url:'--config=bad'}})), /URL/i);
+    assert.throws(() => render(makeHar({request:{headers:[{name:'X-Test',value:'a\r\nOther: bad'}]}})), /header/i);
+  }
+  const url = 'https://example.invalid/a?q=${marker}`';
+  const data = makeHar({request:{method:'POST',url,postData:jsonBody({text:`a'b "$marker"`})}});
+  assert.ok(exportPlaywrightTest(data).includes(JSON.stringify(url)));
+  assert.ok(exportTypeScriptClient(data).includes(JSON.stringify(url)));
+  assert.ok(exportCurl(data).includes("'\\''"));
+  const ps = exportCurl(data,{shell:'powershell'});
+  assert.ok(ps.includes(`--url '${url}'`));
+  assert.ok(ps.includes("a''b"));
+  assert.throws(() => exportMockServer(data,{port:'1; other'}), /port/i);
+});
+
+test('P12 pytest JSON round-trip preserves true false null inside strings and typed values', () => {
+  const body = {message:'true false null',flags:[true,false,null]};
+  const py = exportPytestHttpx(makeHar({request:{method:'POST',postData:jsonBody(body)}}));
+  const literal = py.match(/payload = json\.loads\((.+)\)/);
+  assert.ok(literal);
+  assert.deepEqual(JSON.parse(JSON.parse(literal[1])),body);
+});
+
+const futureJwt = 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from('{"nbf":2200000000}').toString('base64url') + '.YQ';
+test('P13 nbf independent of exp and explicit signature disclaimer', () => {
+  const result = decodeJwt(futureJwt,{nowMs:1700000000000});
+  assert.equal(result.expiryStatus,'not_yet_valid');
+  for (const code of ['TOKEN_NOT_YET_VALID','NO_EXP_CLAIM']) assert.ok(result.warnings.some(warning => warning.code === code));
+  assert.ok(JSON.stringify(result).includes('Decoded only (signature not verified)'));
+});
+
+const elements = new Map();
+for (const [,id] of readProject('extension/sidepanel.html').matchAll(/id="([^"]+)"/g)) {
+  elements.set(id, Object.assign(new EventTarget(), {value:'', classList:{add(){},remove(){},toggle(){}}}));
+}
+const element = id => elements.get(id);
+const fire = (id, event = 'click') => element(id).dispatchEvent(new Event(event));
+const upload = (name,text) => {
+  element('fileInput').files = [{name,text}];
+  fire('fileInput','change');
+};
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const records = {};
+const sequence = [];
+const messages = [];
+const cleanupTimers = [];
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (callback, delay) => cleanupTimers.push({callback, delay});
+globalThis.crypto ??= webcrypto;
+const listeners = {};
+const channel = name => ({addListener(callback){listeners[name] = callback;}});
+globalThis.document = {getElementById:element,querySelectorAll:() => []};
+globalThis.FileReader = class {
+  readAsText(file){this.result = file.text; this.onload();}
+};
+globalThis.chrome = {
+  windows:{getCurrent:async () => ({id:17})},
+  sidePanel:{open:async ({windowId}) => sequence.push(`open:${windowId}`)},
+  contextMenus:{onClicked:channel('menu')},
+  runtime:{onInstalled:channel('installed'),onMessage:channel('message'),sendMessage:async message => {
+    messages.push(message);
+    listeners.message?.(message);
+  }},
+  storage:{session:{
+    async set(items){sequence.push('set');Object.assign(records, structuredClone(items));},
+    async get(keys){return structuredClone(keys == null ? records : Object.fromEntries([keys].flat().filter(key => key in records).map(key => [key,records[key]])));},
+    async remove(keys){for (const key of [keys].flat()) delete records[key];},
+  }},
+};
+const selectText = (windowId,selectionText) => listeners.menu({menuItemId:'protocollens-decode-selection',selectionText},{windowId});
+await import('../extension/background.js');
+await test('P02 synchronous open before storage; notification contains no selection', async () => {
+  selectText(17,futureJwt);
+  assert.deepEqual(sequence,['open:17']);
+  await tick();
+  assert.equal(Object.values(records)[0].text, futureJwt);
+  assert.equal(Object.values(records)[0].windowId, 17);
+  assert.equal(messages.length,1);
+  assert.ok(!JSON.stringify(messages).includes(futureJwt));
+});
+await import('../extension/sidepanel.js');
+await tick();
+await test('P02/P13 cold and live JWT handoff, stale or wrong window never decoded', async () => {
+  assert.equal(element('decoderInput').value,futureJwt);
+  assert.match(element('decoderModeLabel').textContent,/Decoded only \(signature not verified\)/);
+  assert.deepEqual(records,{});
+  selectText(18,'0802');
+  await tick();
+  assert.equal(element('decoderInput').value,futureJwt);
+  selectText(17,'0801');
+  await tick();
+  assert.equal(element('decoderInput').value,'0801');
+  assert.deepEqual(Object.values(records).map(item => item.windowId),[18]);
+  const listener = listeners.message;
+  delete listeners.message;
+  selectText(17,'0803');
+  await tick();
+  Object.values(records).find(item => item.windowId === 17).ts = Date.now()-60001;
+  listeners.message = listener;
+  listener(messages.at(-1));
+  await tick();
+  assert.equal(element('decoderInput').value,'0801');
+  assert.deepEqual(Object.values(records).map(item => item.windowId),[18]);
+  assert.equal(cleanupTimers.length,4);
+  for (const timer of cleanupTimers) {
+    assert.ok(timer.delay > 0 && timer.delay <= 60000);
+    await timer.callback();
+  }
+  assert.deepEqual(records,{});
+});
+globalThis.setTimeout = realTimeout;
+
+test('P04 Wire Hex Sample click: fields 1/0, 2/2, 3/2, 4/5', () => {
+  fire('btnSampleProto');
+  assert.deepEqual(JSON.parse(element('decoderOutput').textContent).fields.map(field => [field.fieldNumber,field.wireType]), [[1,0],[2,2],[3,2],[4,5]]);
+});
+
+test('P05 TS to unsupported pytest clears preview and buttons; HAR supersedes spec; invalid imports clear', () => {
+  fire('btnLoadSampleSpec');
+  fire('btnSpecToTs');
+  assert.match(element('exportPreview').textContent,/from OpenAPI/);
+  element('exportFormat').value = 'pytest';
+  fire('exportFormat','change');
+  assert.equal(element('exportPreview').textContent,'');
+  for (const id of ['btnCopyExport','btnDlExport']) assert.equal(element(id).disabled,true);
+  element('exportFormat').value = 'ts';
+  upload('graphql.har',JSON.stringify(graphqlHar));
+  assert.match(element('exportPreview').textContent,/CapturedApiClient/);
+  assert.equal(element('btnDlExport').disabled,false);
+  upload('bad.har','{');
+  assert.equal(element('exportPreview').textContent,'');
+  for (const id of ['btnCopyExport','btnDlExport','btnCopySafeHar','btnDlSafeHar']) assert.equal(element(id).disabled,true);
+});
+
+test('P14/P05 .txt JWT and Protobuf uploads; decoder error invalidates Copy JSON', () => {
+  upload('token.txt',futureJwt);
+  assert.equal(JSON.parse(element('decoderOutput').textContent).payload.nbf,2200000000);
+  upload('wire.TXT','089601');
+  assert.equal(JSON.parse(element('decoderOutput').textContent).fields[0].fieldNumber,1);
+  assert.equal(element('btnCopyDecode').disabled,false);
+  element('decoderInput').value = 'bad';
+  fire('btnDecodeJwt');
+  assert.equal(element('decoderOutput').textContent,'');
+  assert.equal(element('btnCopyDecode').disabled,true);
+});
+
+test('MCP prepare_ai_debug_bundle reads har_path locally with 0 raw OAuth secrets leaked', () => {
+  const mcp = path.join(ROOT, 'bin', 'protocollens-mcp.mjs');
+  const req = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 77,
+    method: 'tools/call',
+    params: {
+      name: 'prepare_ai_debug_bundle',
+      arguments: { har_path: path.join(ROOT, 'samples', 'oauth2_pkce_login.har') },
+    },
+  }) + '\n';
+  const proc = spawnSync(process.execPath, [mcp], { input: req, encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const reply = JSON.parse(proc.stdout.trim());
+  const bundle = JSON.parse(reply.result.content[0].text);
+  assert.ok(bundle.secretsRedacted >= 10, 'Expected >=10 redacted findings');
+  assert.equal(bundle.keptEntries, 3);
+  assert.ok(!reply.result.content[0].text.includes('authcode_FAKE_001'), 'authcode_FAKE_001 leaked in AI debug bundle');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

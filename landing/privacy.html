@@ -34,7 +34,7 @@
   <div class="wrap">
     <div class="top"><a href="./index.html">&larr; Back to ProtocolLens</a></div>
     <h1>Privacy Policy</h1>
-    <div class="meta">Effective Date: December 6, 2026 &middot; Product: ProtocolLens Extension &amp; Web Tools (v0.5.0)</div>
+    <div class="meta">Effective Date: December 14, 2026 &middot; Product: ProtocolLens Extension &amp; Web Tools (v0.5.1)</div>
 
     <h2>1. Core Principle: 100% Local, Strictly Zero Outbound Network Requests</h2>
     <p>
@@ -53,15 +53,16 @@
 
     <h2>3. Local Browser Storage</h2>
     <p>
-      ProtocolLens uses <code>chrome.storage.local</code> solely on your device to pass text you explicitly right-click
-      via the context menu (<code>ProtocolLens: Decode JWT / Protobuf Hex</code>) from the background script to the side panel.
-      This temporary value is cleared immediately once loaded into the offline decoder and never leaves your machine.
+      When you choose Decode from the right-click menu, the extension passes your selection to the decoder in the same window
+      through temporary in-memory <code>chrome.storage.session</code>. The panel removes the handoff immediately on consumption.
+      Unclaimed selections expire after 60 seconds. The decoder displays the text locally until replaced or closed.
+      No selection is saved to persistent extension storage or sent to a server.
     </p>
+    <p><strong>Limited Use:</strong> ProtocolLens complies with the Chrome Web Store User Data Policy, including its Limited Use requirements. We use information received from Chrome and Google APIs only to perform the local actions you request.</p>
 
     <h2>4. Browser Permissions Used</h2>
     <ul>
       <li><code>sidePanel</code> (Chrome/Edge) / <code>sidebar_action</code> (Firefox): Opens the ProtocolLens engineering side panel alongside your active browser tab.</li>
-      <li><code>activeTab</code>: Allows opening the side panel in the current window when you click the toolbar icon or context menu.</li>
       <li><code>contextMenus</code>: Registers the right-click menu item to decode selected JWT or Protobuf hex text offline.</li>
       <li><code>storage</code>: Transfers the selected text locally from the context menu handler into the side panel UI.</li>
     </ul>

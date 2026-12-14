@@ -1,5 +1,5 @@
 /**
- * ProtocolLens v0.5.0 — Zero-dependency HAR 1.2 Parser & Deterministic Secret/PII Redactor
+ * ProtocolLens v0.5.1 — Zero-dependency HAR 1.2 Parser & Deterministic Secret/PII Redactor
  * 100% local pure ESM (works in Chrome/Edge/Firefox MV3, Web, Node.js CLI & MCP).
  */
 
@@ -37,6 +37,12 @@ const SENSITIVE_FIELD_NAMES = new Set([
   'csrf_token',
   'auth_token',
   'code_verifier',
+  'authorization_code',
+  'auth_code',
+  'sig',
+  'signature',
+  'sessionid',
+  'otp',
 ]);
 
 const PLACEHOLDER_RE = /^<REDACTED_[A-Z0-9_]+>$/;
@@ -369,7 +375,15 @@ function isOpaqueSecret(value, threshold) {
 }
 
 function isSensitiveKey(key) {
-  return SENSITIVE_FIELD_NAMES.has(key) || /(?:^|_)(?:secret|token|apikey|api_key|private_key)$|password|client_secret/.test(key);
+  return SENSITIVE_FIELD_NAMES.has(key) || /(?:^|_)(?:secret|token|apikey|api_key|private_key|sig|signature|sessionid|session_id|otp)$|password|client_secret/.test(key);
+}
+
+function oauthUrl(value) {
+  return /(?:^|\/)(?:oauth(?:2(?:\.0)?)?|authorize|callback|cb|token|signin-oidc)(?:[/?#]|$)|[?&#](?:state|client_id|redirect_uri|code_verifier|grant_type|response_type)=/i.test(value);
+}
+
+function oauthFields(fields) {
+  return fields.grant_type === 'authorization_code' || ['code_verifier','redirect_uri','client_id','state'].some(key => Object.hasOwn(fields, key));
 }
 
 function fieldType(key, surface) {
@@ -633,6 +647,7 @@ export function scanAndRedactHar(harInput, options = {}) {
   const processed = new WeakMap();
   let sweep;
   let entryIndex;
+  let oauthRequest;
 
   function protect(type, value, location) {
     if (!value || PLACEHOLDER_RE.test(value.trim())) return value;
@@ -649,11 +664,12 @@ export function scanAndRedactHar(harInput, options = {}) {
     return placeholder;
   }
 
-  function keyRule(name, surface) {
+  function keyRule(name, surface, oauth = false) {
     if (PLACEHOLDER_RE.test(name)) return null;
     const key = normalizeKey(name);
     if (policy.deny.has(name.toLowerCase())) return fieldType(key, surface);
     if (policy.allow.has(name.toLowerCase())) return false;
+    if (key === 'code' && oauth) return 'OAUTH_CODE';
     if (isSensitiveKey(key) || (surface === 'header' && SENSITIVE_HEADERS.has(name.toLowerCase()))) {
       return fieldType(key, surface);
     }
@@ -707,7 +723,8 @@ export function scanAndRedactHar(harInput, options = {}) {
     return output;
   }
 
-  function redactUrl(url, location) {
+  function redactUrl(url, location, redirect = false) {
+    const oauth = redirect || oauthUrl(url) || (location === 'request.url' && oauthRequest);
     const parts = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/i.exec(url);
     if (!parts) return inspect(url, location, { entropy: false, url: false });
     let [, prefix = '', pathname, query = '', fragment = ''] = parts;
@@ -729,7 +746,7 @@ export function scanAndRedactHar(harInput, options = {}) {
     }
     pathname = pathname.split('/').map((part) => inspect(part, location + '.path', { entropy: false, url: false })).join('/');
     const params = (text) => redactParams(text, (value, key, isValue) => inspect(value, location + '?' + key, {
-      rule: isValue ? keyRule(key, 'query') : null, entropy: isValue,
+      rule: isValue ? keyRule(key, 'query', oauth) : null, entropy: isValue,
     }));
     if (query) query = '?' + params(query.slice(1));
     if (fragment) fragment = '#' + (fragment.includes('=') ? params(fragment.slice(1))
@@ -762,8 +779,9 @@ export function scanAndRedactHar(harInput, options = {}) {
     if (isJson || /^[\s\uFEFF]*[[{]/.test(text)) {
       const parsed = parseJsonBody(text);
       if (parsed) {
-        const rewritten = rewriteJson(parsed.value, (value, name, path, parentRule) => {
-          const ownRule = name ? keyRule(name, 'body') : null;
+        const rewritten = rewriteJson(parsed.value, (value, name, path, parentRule, container) => {
+          const authorization = name.toLowerCase() === 'code' && (oauthFields(container) || (oauthRequest && typeof value === 'string'));
+          const ownRule = name ? keyRule(name, 'body', authorization) : null;
           const rule = parentRule || (ownRule ?? parentRule ?? inherited);
           const result = value && typeof value === 'object' ? value : inspect(value, location + path, { rule });
           return { value: result, rule };
@@ -784,12 +802,13 @@ export function scanAndRedactHar(harInput, options = {}) {
               ? redactMime(value, location) : inspect(value, location, { rule, entropy: false });
             return header + ':' + whitespace + result;
           });
-        return safeHeaders + separator + redactBody(value, contentType, partLocation, keyRule(name, 'body'));
+        return safeHeaders + separator + redactBody(value, contentType, partLocation, keyRule(name, 'body', oauthRequest));
       }, () => sweep ? sweep(text) : protect('BODY', text, location), safeBoundary);
     }
     if (mediaType === 'application/x-www-form-urlencoded' || (!mediaType && /^[^=\s&]+=[^&]*(?:&[^=\s&]+=[^&]*)*$/.test(text))) {
+      const oauth = oauthRequest || oauthFields(Object.fromEntries(new URLSearchParams(text)));
       return redactParams(text, (value, key, isValue) => inspect(value, location + '.' + key, {
-        rule: isValue ? keyRule(key, 'body') : null, entropy: isValue,
+        rule: isValue ? keyRule(key, 'body', oauth) : null, entropy: isValue,
       }));
     }
     return inspect(text, location, { rule: inherited });
@@ -807,7 +826,7 @@ export function scanAndRedactHar(harInput, options = {}) {
     if (!message) return;
     const mimeHeader = (message.headers ?? []).find((header) => header.name.toLowerCase() === 'content-type')?.value;
     process(message, 'url', (value) => redactUrl(value, prefix + '.url'));
-    process(message, 'redirectURL', (value) => redactUrl(value, prefix + '.redirectURL'));
+    process(message, 'redirectURL', (value) => redactUrl(value, prefix + '.redirectURL', true));
     for (const header of message.headers ?? []) {
       const name = header.name;
       const lower = name.toLowerCase();
@@ -821,7 +840,7 @@ export function scanAndRedactHar(harInput, options = {}) {
           });
         }
         if (['location', 'content-location', 'referer', 'origin'].includes(lower) && !policy.deny.has(lower)) {
-          return redactUrl(value, location);
+          return redactUrl(value, location, lower === 'location');
         }
         const rule = keyRule(name, 'header');
         return lower === 'content-type' && !rule ? redactMime(value, location) : inspect(value, location, { rule });
@@ -841,7 +860,7 @@ export function scanAndRedactHar(harInput, options = {}) {
       for (const param of list ?? []) {
         const name = param.name ?? '';
         const location = prefix + '.' + label + '.' + name;
-        process(param, 'value', (value) => inspect(value, location, { rule: keyRule(name, surface) }));
+        process(param, 'value', (value) => inspect(value, location, { rule: keyRule(name, surface, oauthRequest) }));
         process(param, 'fileName', (value) => inspect(value, location + '.fileName'));
       }
     }
@@ -862,6 +881,9 @@ export function scanAndRedactHar(harInput, options = {}) {
 
   for (const [index, entry] of sanitizedHar.log.entries.entries()) {
     entryIndex = index;
+    const request = entry.request;
+    oauthRequest = oauthUrl(request?.url ?? '') || [request?.queryString, request?.postData?.params].some(list =>
+      list && oauthFields(Object.fromEntries(list.map(({ name, value }) => [name, value]))));
     processMessage(entry.request, 'request');
     processMessage(entry.response, 'response');
   }

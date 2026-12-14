@@ -30,9 +30,18 @@ jobs:
         run: npm run build:pkg
       - name: Verify ZIP archives & sitemap
         run: |
-          test -f dist/protocollens-v0.5.0-chrome-edge.zip
-          test -f dist/protocollens-v0.5.0-firefox-amo.zip
-          python3 -c "import zipfile; z=zipfile.ZipFile('dist/protocollens-v0.5.0-chrome-edge.zip'); assert 'manifest.json' in z.namelist()"
-          python3 -c "import zipfile; z=zipfile.ZipFile('dist/protocollens-v0.5.0-firefox-amo.zip'); assert 'manifest.json' in z.namelist()"
+          python3 - <<'PY'
+          import json, pathlib, zipfile
+          version = json.loads(pathlib.Path('package.json').read_text())['version']
+          root = pathlib.Path('extension')
+          files = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob('*') if path.is_file()}
+          for target in ['chrome-edge', 'firefox-amo']:
+              with zipfile.ZipFile(f'dist/protocollens-v{version}-{target}.zip') as archive:
+                  assert sorted(archive.namelist()) == sorted(files)
+                  assert json.loads(archive.read('manifest.json'))['version'] == version
+                  for name, data in files.items():
+                      if target == 'chrome-edge' or name != 'manifest.json':
+                          assert archive.read(name) == data, name
+          PY
           test "$(ls -1 landing/tools/*.html | wc -l)" -eq 12
           test "$(grep -c '<loc>' landing/sitemap.xml)" -eq 13

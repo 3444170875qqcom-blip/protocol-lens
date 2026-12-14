@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ProtocolLens v0.5.0 — High-DPI Geometric Extension Icons & Store Screenshot Generator.
+ProtocolLens v0.5.1 — High-DPI Geometric Extension Icons & Store Screenshot Generator.
 Generates:
   - extension/icons/icon16.png, icon48.png, icon128.png
   - dist/store_assets/01..05 (1280x800) + promo_tile_440x280.png
@@ -33,8 +33,8 @@ def load_font(candidates, size):
         if os.path.exists(p):
             try:
                 return ImageFont.truetype(p, size)
-            except Exception:
-                pass
+            except OSError:
+                continue
     return ImageFont.load_default()
 
 
@@ -102,7 +102,7 @@ def draw_base_slide(kicker, headline, subtitle, active_tab):
     d.rectangle([0, 0, 1280, 62], fill=SURFACE)
     d.line([(0, 62), (1280, 62)], fill=BORDER, width=1)
     draw_brand_mark(d, 38, 19, 24)
-    d.text((74, 19), "ProtocolLens v0.5.0", font=f_mono_b, fill=TEXT)
+    d.text((74, 19), "ProtocolLens v0.5.1", font=f_mono_b, fill=TEXT)
     d.text((275, 22), "100% LOCAL · ZERO CLOUD UPLOAD · CHROME / EDGE / FIREFOX / CLI / MCP", font=f_mono_sm, fill=GOLD)
 
     # Left narrative column
@@ -151,7 +151,7 @@ def slide_1_har_sanitizer():
     img, d, (x0, y0, x1, y1) = draw_base_slide(
         "Deterministic HAR Redactor",
         "Scrub Secrets Before\nSharing Any HAR File.",
-        "Correlated placeholders (<REDACTED_JWT_1>) keep\nmulti-step auth flows debuggable with 0 leaked keys.",
+        "Correlated placeholders link detected secrets.\nAlways review exports before sharing.",
         "HAR Sanitizer",
     )
     f_val = load_font(MONO_BOLD, 24)
@@ -198,7 +198,7 @@ def slide_1_har_sanitizer():
         "• AWS AKIA keys, GitHub ghp_/github_pat_, Stripe sk_/rk_",
         "• JSON & query params: password, secret, token, client_secret",
         "• Optional toggle for Emails & non-loopback IPv4 redaction",
-        "• Final second-pass sweep guarantees 0 raw secret leaks",
+        "• A second pass masks copies of detected secrets",
     ]
     by = 388
     for b in bullets:
@@ -224,11 +224,11 @@ def slide_2_code_export():
     code_lines = [
         "import { test, expect } from '@playwright/test';",
         "",
-        "const BASE_URL = process.env.BASE_URL || 'https://api.paydemo.invalid';",
+        "// Review captured URLs before replaying requests.",
         "",
         "test.describe('ProtocolLens Replay Suite', () => {",
         "  test('1. POST /v1/checkout/sessions', async ({ request }) => {",
-        "    const response = await request.fetch(`${BASE_URL}/v1/checkout/sessions`, {",
+        "    const response = await request.fetch('https://api.paydemo.invalid/v1/checkout/sessions', {",
         "      method: 'POST',",
         "      headers: {",
         "        'Content-Type': 'application/json',",
@@ -323,7 +323,7 @@ def slide_3_jwt_proto():
     info = [
         "1. Highlight any eyJ... JWT or Protobuf hex on any webpage",
         "2. Right-click -> ProtocolLens: Decode JWT / Protobuf Hex",
-        "3. Side panel opens instantly with full offline decode",
+        "3. Decoded only (signature not verified)",
         "",
         "Also parses .proto v2/v3 schemas: messages, enums, maps,",
         "and gRPC service definitions without protoc installed.",
@@ -340,7 +340,7 @@ def slide_4_openapi():
     img, d, (x0, y0, x1, y1) = draw_base_slide(
         "OpenAPI 3.x & Swagger 2.0",
         "Inspect Specs & Generate\nTyped SDKs in 1 Click.",
-        "Drop private OpenAPI JSON files to browse endpoints,\nschemas, security schemes, TS clients, and mocks.",
+        "Browse methods, paths and operation IDs. Export\na TypeScript fetch client or a local Node mock.",
         "OpenAPI",
     )
     f_mono = load_font(MONO_REG, 13)
@@ -417,12 +417,12 @@ def slide_5_cli_mcp():
         "// Response Stats",
         '{ "totalEntries": 3,',
         '  "totalFindings": 14,',
-        '  "uniqueSecrets": 8,',
-        '  "leakedRawSecrets": 0 }',
+        '  "uniqueSecrets": 8 }',
+        '// Review exports before sharing them.',
     ]
     ly = y0 + 48
     for line in mcp_lines:
-        col = GREEN if "leakedRawSecrets" in line or "->" in line else (GOLD if line.startswith("//") else TEXT)
+        col = GREEN if "->" in line else (GOLD if line.startswith("//") else TEXT)
         d.text((x0 + 14, ly), line, font=f_mono, fill=col)
         ly += 22
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ProtocolLens v0.5.0 — Programmatic SEO Builder
+ * ProtocolLens v0.5.1 — Programmatic SEO Builder
  * Emits 12 standalone interactive offline tool pages into landing/tools/*.html,
  * builds landing/sitemap.xml (13 URLs), and injects tool directory cards into landing/index.html.
  */
@@ -24,11 +24,11 @@ function readEngineBundle() {
 
   const stripEsm = (src) =>
     src
-      .replace(/^\s*import\s+[\s\S]*?;\s*$/gm, '')
+      .replace(/^import \{[^}]+\} from '\.\/[^']+';$/gm, '')
       .replace(/^\s*export\s+(?=function|const|let|var|class)/gm, '');
 
   return [
-    '// --- ProtocolLens v0.5.0 Inlined Zero-Dep Offline Engine ---',
+    '// --- ProtocolLens v0.5.1 Inlined Zero-Dep Offline Engine ---',
     stripEsm(harSrc),
     stripEsm(specSrc),
     stripEsm(expSrc),
@@ -41,7 +41,7 @@ const SAMPLE_GQL = fs.readFileSync(path.join(SAMPLES_DIR, 'graphql_workspace.har
 const SAMPLE_OPENAPI = fs.readFileSync(path.join(SAMPLES_DIR, 'payments_openapi.json'), 'utf8');
 const SAMPLE_JWT =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfZGVtb18xMDAxIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NTUwMDAwLCJleHAiOjE4OTY1NTAwMDB9.FAKE_SIG_DEMO_0001';
-const SAMPLE_PROTO_HEX = '089601120b73656e736f725f6d61696e1a0c0a066465765f3031102a250000c841';
+const SAMPLE_PROTO_HEX = '089601120b73656e736f725f6d61696e1a0a0a066465765f3031102a250000c841';
 
 const TOOL_SPECS = [
   {
@@ -68,8 +68,8 @@ const TOOL_SPECS = [
     downloadName: 'protocollens.spec.ts',
     sample: SAMPLE_CHECKOUT,
     faq: [
-      ['Are secrets redacted before generating Playwright code?', 'Yes. ProtocolLens runs its deterministic secret scanner first so your generated .spec.ts never leaks live cookies or API keys into Git.'],
-      ['Can I target staging or local servers?', 'Yes. The generated spec reads process.env.BASE_URL with the captured origin as fallback.'],
+      ['Are secrets redacted before generating Playwright code?', 'The scanner replaces detected secrets. Review the generated spec before sharing or running it.'],
+      ['Can I target staging or local servers?', 'Edit the captured URLs in the generated spec before replay. Each request retains its own origin.'],
     ],
   },
   {
@@ -97,7 +97,7 @@ const TOOL_SPECS = [
     sample: SAMPLE_OAUTH,
     faq: [
       ['Why httpx instead of requests?', 'httpx supports modern HTTP/2, clean base_url clients, timeouts, and drop-in async upgrades while remaining idiomatic for pytest.'],
-      ['Are JSON booleans converted to Python True/False?', 'Yes. Request payloads are formatted as valid Python dicts ready for pytest execution.'],
+      ['Are JSON booleans converted to Python True/False?', 'Yes. json.loads parses JSON values without changing words inside strings.'],
     ],
   },
   {
@@ -110,7 +110,7 @@ const TOOL_SPECS = [
     downloadName: 'mock_server.mjs',
     sample: SAMPLE_CHECKOUT,
     faq: [
-      ['How do I run the generated mock server?', 'Run `node mock_server.mjs` (Node 18+). It binds to 127.0.0.1:4010 with CORS headers and a /__health endpoint.'],
+      ['How do I run the generated mock server?', 'Run `node mock_server.mjs` (Node 18+). It binds to 127.0.0.1:4010 without cross-origin access by default and has a /__health endpoint.'],
       ['Are responses scrubbed of credentials first?', 'Yes. Set-Cookie and sensitive JSON fields are deterministically redacted before embedding into ROUTES.'],
     ],
   },
@@ -194,7 +194,7 @@ const TOOL_SPECS = [
     downloadName: 'graphql_operations.json',
     sample: SAMPLE_GQL,
     faq: [
-      ['Are passwords or tokens inside GraphQL variables redacted?', 'Yes. The deterministic redactor traverses JSON variables before extracting operations so credentials never leak.'],
+      ['Are passwords or tokens inside GraphQL variables redacted?', 'The redactor scans JSON variables for known sensitive fields. Review the output for undetected credentials.'],
       ['Does it distinguish queries from mutations?', 'Yes. Each extracted operation includes operationType (query/mutation/subscription), operationName, variables, and HTTP status.'],
     ],
   },
@@ -209,7 +209,7 @@ const TOOL_SPECS = [
     sample: SAMPLE_OAUTH,
     faq: [
       ['What OAuth2 artifacts are inspected?', 'ProtocolLens highlights redirect flows, PKCE challenges, token endpoints, and embedded JWT claims while redacting client_secret, code_verifier, access_token, and refresh_token.'],
-      ['Can I share the output in a bug report?', 'Yes. Every secret is replaced with a correlated placeholder so engineers can trace token handoffs safely.'],
+      ['Can I share the output in a bug report?', 'Review the output before sharing. Placeholders correlate detected secrets, but rules can miss custom fields.'],
     ],
   },
 ];
@@ -347,7 +347,7 @@ function buildToolHtml(spec, engineCode) {
   </main>
 
   <footer class="wrap">
-    <div>ProtocolLens v0.5.0 · 100% Offline Engineering Tool</div>
+    <div>ProtocolLens v0.5.1 · 100% Offline Engineering Tool</div>
     <div><a href="../index.html">&larr; Back to ProtocolLens Home</a> · <a href="../privacy.html">Privacy Policy</a></div>
   </footer>
 
@@ -368,7 +368,14 @@ ${safeEngine}
       inBox.value = SAMPLE;
       let lastOut = '';
 
+      function resetOutput() {
+        lastOut = '';
+        outBox.textContent = outStats.textContent = wbMeta.textContent = '';
+        document.getElementById('btnCopy').disabled = document.getElementById('btnDl').disabled = true;
+      }
+      inBox.addEventListener('input', resetOutput);
       function execute() {
+        resetOutput();
         const raw = inBox.value.trim();
         if (!raw) {
           outBox.textContent = '// Paste or upload input above.';
@@ -414,7 +421,7 @@ ${safeEngine}
           } else if (MODE === 'jwt-decode') {
             const dec = decodeJwt(raw);
             out = JSON.stringify(dec, null, 2);
-            summary = 'status=' + dec.expiryStatus + ' · ' + dec.warnings.length + ' warnings';
+            summary = dec.verification + ' · time claims: ' + dec.expiryStatus + ' · ' + dec.warnings.length + ' warnings';
           } else if (MODE === 'openapi-ts') {
             const spec = parseOpenApi(raw);
             out = exportTypeScriptClient(spec);
@@ -444,6 +451,7 @@ ${safeEngine}
             summary = flow.length + ' OAuth2 steps · ' + scan.stats.totalFindings + ' secrets redacted';
           }
           lastOut = out;
+          document.getElementById('btnCopy').disabled = document.getElementById('btnDl').disabled = !out;
           outBox.textContent = out;
           outStats.textContent = out.length + ' chars';
           wbMeta.textContent = 'Offline OK · ' + summary;
@@ -471,6 +479,7 @@ ${safeEngine}
       document.getElementById('filePick').addEventListener('change', (e) => {
         const f = e.target.files && e.target.files[0];
         if (!f) return;
+        resetOutput();
         const r = new FileReader();
         r.onload = () => {
           inBox.value = String(r.result || '');
@@ -529,6 +538,11 @@ function injectCardsIntoIndex() {
 
 function main() {
   fs.mkdirSync(TOOLS_DIR, { recursive: true });
+  const engineDir = path.join(LANDING_DIR, 'engine');
+  fs.mkdirSync(engineDir, { recursive: true });
+  for (const name of fs.readdirSync(LIB_DIR)) {
+    if (name.endsWith('.js')) fs.copyFileSync(path.join(LIB_DIR, name), path.join(engineDir, name));
+  }
   const engineCode = readEngineBundle();
 
   for (const spec of TOOL_SPECS) {

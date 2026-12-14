@@ -1,4 +1,4 @@
-# ProtocolLens v0.5.0
+# ProtocolLens v0.5.1
 
 **Zero-upload HAR 1.2 secret sanitizer, runnable test/SDK/mock exporter, offline JWT & Protobuf wire decoder, OpenAPI inspector, Node CLI, and stdio MCP server.**
 
@@ -25,9 +25,9 @@ Part of **SiliconSuite** alongside [SiliconLens](https://3444170875qqcom-blip.gi
    - Schema-less Protobuf wire-format decoder (hex or base64: varint, zigzag, 64-bit, 32-bit, UTF-8, recursive nested messages) + `.proto` schema parser.
    - OpenAPI 3.x & Swagger 2.0 JSON parser.
 4. **Dual-Store MV3 Extension (`extension/`)**
-   - Chrome / Edge Side Panel (`dist/protocollens-v0.5.0-chrome-edge.zip`)
-   - Firefox AMO Sidebar (`dist/protocollens-v0.5.0-firefox-amo.zip`)
-   - Context menu: right-click any JWT or Protobuf hex string -> `ProtocolLens: Decode JWT / Protobuf Hex "%s"`.
+   - Chrome / Edge Side Panel (`dist/protocollens-v0.5.1-chrome-edge.zip`)
+   - Firefox AMO Sidebar (`dist/protocollens-v0.5.1-firefox-amo.zip`)
+   - Context menu: right-click a selected JWT or Protobuf hex string -> `ProtocolLens: Decode JWT / Protobuf Hex`. JWT signatures are not verified.
 5. **CLI & Zero-Dep Stdio MCP Server (`bin/`)**
    - `bin/protocollens.mjs` provides `sanitize`, `export`, `infer-openapi`, `decode-jwt`, `decode-proto`, and `inspect`.
    - `bin/protocollens-mcp.mjs` provides `sanitize_har`, `export_from_har`, `infer_openapi`, `decode_jwt`, and `decode_protobuf_hex` over stdio.
@@ -43,7 +43,7 @@ npm test
 # Build 12 standalone offline pSEO tool pages + sitemap.xml
 npm run build:seo
 
-# Build Chrome/Edge + Firefox AMO store ZIPs + 6 store screenshots
+# Build Chrome/Edge + Firefox AMO store ZIPs + 6 store assets (requires Python with Pillow)
 npm run build:pkg
 
 # CLI examples

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * ProtocolLens v0.5.0 — Zero-dependency stdio JSON-RPC 2.0 MCP Server
+ * ProtocolLens v0.5.1 — Zero-dependency stdio JSON-RPC 2.0 MCP Server
  * Implements: initialize, notifications/initialized, tools/list, tools/call
  * Tools: sanitize_har, export_from_har, infer_openapi, decode_jwt, decode_protobuf_hex
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 import { parseHar, scanAndRedactHar } from '../extension/lib/har_parser.js';
 import { decodeJwt, decodeProtobufWire } from '../extension/lib/spec_parser.js';
@@ -20,7 +22,7 @@ import {
 
 const SERVER_INFO = {
   name: 'protocollens-mcp',
-  version: '0.5.0',
+  version: '0.5.1',
 };
 
 const POLICY_SCHEMA = {
@@ -51,12 +53,28 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        har_json: { type: 'string', description: 'Raw HAR 1.2 JSON string' },
+        har_path: { type: 'string', description: 'Local path to a .har file (recommended so raw secrets never enter LLM context)' },
+        har_json: { type: 'string', description: 'Raw HAR 1.2 JSON string (used if har_path is omitted)' },
         include_emails: { type: 'boolean', description: 'Also redact email addresses' },
         include_ipv4: { type: 'boolean', description: 'Also redact non-loopback IPv4 addresses' },
         policy: POLICY_SCHEMA,
       },
-      required: ['har_json'],
+    },
+  },
+  {
+    name: 'prepare_ai_debug_bundle',
+    description: 'Read a local .har file (or har_json), deterministically redact all secrets/OAuth codes/cookies, strip static asset noise and redundant headers, and emit a compact, AI-safe debugging bundle so raw credentials never enter cloud LLM context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        har_path: { type: 'string', description: 'Local path to a .har file (recommended so raw secrets never enter LLM context)' },
+        har_json: { type: 'string', description: 'Raw HAR 1.2 JSON string (used if har_path is omitted)' },
+        include_assets: { type: 'boolean', description: 'Keep static assets (images/fonts/CSS/JS); default false' },
+        max_body_chars: { type: 'number', description: 'Max response/request body characters per entry (default 600)' },
+        include_emails: { type: 'boolean', description: 'Also redact email addresses' },
+        include_ipv4: { type: 'boolean', description: 'Also redact non-loopback IPv4 addresses' },
+        policy: POLICY_SCHEMA,
+      },
     },
   },
   {
@@ -65,7 +83,8 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        har_json: { type: 'string', description: 'HAR 1.2 JSON string' },
+        har_path: { type: 'string', description: 'Local path to a .har file' },
+        har_json: { type: 'string', description: 'HAR 1.2 JSON string (used if har_path is omitted)' },
         policy: POLICY_SCHEMA,
         format: {
           type: 'string',
@@ -73,7 +92,7 @@ const TOOLS = [
           description: 'Target export format',
         },
       },
-      required: ['har_json', 'format'],
+      required: ['format'],
     },
   },
   {
@@ -82,10 +101,10 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        har_json: { type: 'string', description: 'HAR 1.2 JSON string' },
+        har_path: { type: 'string', description: 'Local path to a .har file' },
+        har_json: { type: 'string', description: 'HAR 1.2 JSON string (used if har_path is omitted)' },
         policy: POLICY_SCHEMA,
       },
-      required: ['har_json'],
     },
   },
   {
@@ -117,9 +136,76 @@ function send(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
 }
 
+function loadHarInput(args = {}) {
+  if (typeof args.har_path === 'string' && args.har_path.trim()) {
+    const abs = path.resolve(args.har_path.trim());
+    return fs.readFileSync(abs, 'utf8');
+  }
+  if (typeof args.har_json === 'string' && args.har_json.trim()) {
+    return args.har_json;
+  }
+  throw new Error('Provide either har_path (recommended) or har_json.');
+}
+
+const NOISE_HEADER_RE = /^(?:user-agent|accept|accept-language|accept-encoding|sec-ch-ua.*|sec-fetch-.*|cache-control|pragma|upgrade-insecure-requests|priority|connection|host|content-length|date|etag|vary|age|server|via|x-powered-by)$/i;
+const ASSET_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|eot|css|map|mp4|webm)(?:$|\?)/i;
+const ASSET_MIME_RE = /^(?:image\/|font\/|text\/css|audio\/|video\/)/i;
+
+function buildAiDebugBundle(rawHar, opts = {}) {
+  const scan = scanAndRedactHar(rawHar, {
+    includeEmails: Boolean(opts.include_emails),
+    includeIpv4: Boolean(opts.include_ipv4),
+    policy: opts.policy,
+  });
+  const parsed = parseHar(scan.sanitizedHar);
+  const includeAssets = Boolean(opts.include_assets);
+  const maxBody = Math.max(80, Math.min(4000, Number.isFinite(opts.max_body_chars) ? Math.floor(opts.max_body_chars) : 600));
+
+  const kept = [];
+  let droppedAssets = 0;
+  for (const e of parsed.entries) {
+    const mime = e.responseMime || '';
+    if (!includeAssets && (ASSET_EXT_RE.test(e.url || '') || ASSET_MIME_RE.test(mime))) {
+      droppedAssets++;
+      continue;
+    }
+    const cleanHeaders = (list) =>
+      Object.fromEntries((list || []).filter((h) => h?.name && !NOISE_HEADER_RE.test(h.name)).map((h) => [h.name, h.value]));
+    const trimBody = (txt) => {
+      if (!txt) return undefined;
+      const s = String(txt);
+      return s.length > maxBody ? `${s.slice(0, maxBody)}... [truncated ${s.length - maxBody} chars]` : s;
+    };
+    kept.push({
+      method: e.method,
+      url: e.url,
+      status: e.status,
+      mime,
+      requestHeaders: cleanHeaders(e.requestHeaders),
+      requestBody: trimBody(e.requestBody),
+      responseHeaders: cleanHeaders(e.responseHeaders),
+      responseBody: trimBody(e.responseBody),
+    });
+  }
+
+  const bundleText = JSON.stringify(kept, null, 2);
+  return {
+    originalBytes: Buffer.byteLength(rawHar, 'utf8'),
+    bundleBytes: Buffer.byteLength(bundleText, 'utf8'),
+    secretsRedacted: scan.stats.totalFindings,
+    uniqueTokensCorrelated: scan.stats.uniqueSecrets,
+    totalEntries: parsed.entries.length,
+    keptEntries: kept.length,
+    droppedStaticAssets: droppedAssets,
+    entries: kept,
+    notice: 'Review output before sharing; deterministic redaction covers common credentials, OAuth codes, cookies, JWTs, and high-entropy tokens.',
+  };
+}
+
 function handleToolCall(name, args = {}) {
   if (name === 'sanitize_har') {
-    const res = scanAndRedactHar(args.har_json, {
+    const rawHar = loadHarInput(args);
+    const res = scanAndRedactHar(rawHar, {
       includeEmails: Boolean(args.include_emails),
       includeIpv4: Boolean(args.include_ipv4),
       policy: args.policy,
@@ -130,12 +216,18 @@ function handleToolCall(name, args = {}) {
       sanitized_har_json: exportSanitizedHar(res),
     };
   }
+  if (name === 'prepare_ai_debug_bundle') {
+    const rawHar = loadHarInput(args);
+    return buildAiDebugBundle(rawHar, args);
+  }
   if (name === 'infer_openapi') {
-    const { sanitizedHar } = scanAndRedactHar(args.har_json, { policy: args.policy });
+    const rawHar = loadHarInput(args);
+    const { sanitizedHar } = scanAndRedactHar(rawHar, { policy: args.policy });
     return inferOpenApiFromHar(sanitizedHar);
   }
   if (name === 'export_from_har') {
-    const scan = scanAndRedactHar(args.har_json, { policy: args.policy });
+    const rawHar = loadHarInput(args);
+    const scan = scanAndRedactHar(rawHar, { policy: args.policy });
     const parsed = parseHar(scan.sanitizedHar);
     const fmt = args.format;
     let code = '';

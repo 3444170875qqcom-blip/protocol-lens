@@ -1,6 +1,6 @@
 {
   "name": "protocollens",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Zero-upload HAR secret sanitizer, Playwright/pytest/cURL/TS/mock exporter, offline JWT & Protobuf wire decoder, OpenAPI inspector, CLI & MCP server.",
   "type": "module",
   "author": "Zhiqiang Li",
@@ -17,6 +17,7 @@
     "bin/",
     "extension/lib/",
     "README.md",
+    "SKILL.md",
     "LICENSE"
   ],
   "homepage": "https://3444170875qqcom-blip.github.io/protocol-lens/",
