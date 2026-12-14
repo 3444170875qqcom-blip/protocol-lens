@@ -13,6 +13,13 @@
     "protocollens": "./bin/protocollens.mjs",
     "protocollens-mcp": "./bin/protocollens-mcp.mjs"
   },
+  "files": [
+    "bin/",
+    "extension/lib/",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://3444170875qqcom-blip.github.io/protocol-lens/",
   "scripts": {
     "test": "node tests/test_protocollens.mjs",
     "build:seo": "node scripts/build_seo_pages.mjs",
